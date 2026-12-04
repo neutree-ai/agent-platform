@@ -343,7 +343,7 @@ export async function getWorkspaceConfig(workspaceId: string): Promise<Workspace
             ELSE wc.mcp_config END, '{}') AS mcp_config,
        COALESCE(CASE WHEN wc.template_id IS NOT NULL THEN COALESCE(NULLIF(wc.agent_settings, '{}'), tv.agent_settings::text)
             ELSE wc.agent_settings END, '{}') AS agent_settings,
-       CASE WHEN wc.template_id IS NOT NULL THEN COALESCE(wc.compute_resources, tv.compute_resources)
+       CASE WHEN wc.template_id IS NOT NULL THEN COALESCE(NULLIF(wc.compute_resources, '{}'::jsonb), tv.compute_resources, '{}'::jsonb)
             ELSE wc.compute_resources END AS compute_resources,
        wc.auto_start,
        wc.muted,
