@@ -86,6 +86,11 @@ export function renderCordisConfig(inputs: CordisInputs): string {
     `        api: ${y(provider.api)}`,
     `        baseURL: ${y(provider.baseUrl)}`,
     `        apiKeyEnv: ${y(provider.apiKeyEnv)}`,
+    // Fallbacks for a model that declares no limits of its own. Pinned rather
+    // than left to the adapter, whose defaults move between releases and size
+    // both every request's output cap and the compaction threshold.
+    '        defaultContextWindow: 262144',
+    '        defaultMaxTokens: 32768',
     '        models:',
     `          - id: ${y(provider.model)}`,
     ...(provider.contextWindow === undefined
@@ -111,6 +116,9 @@ export function renderCordisConfig(inputs: CordisInputs): string {
     '    maxTitleBytes: 80',
     '- id: tools',
     "  name: '@deepseek-ai/dsh-tools'",
+    '# The registry holds tool definitions; this executor runs the calls.',
+    '- id: tool-executor-native',
+    "  name: '@deepseek-ai/dsh-tool-executor-native'",
     '- id: agent',
     "  name: '@deepseek-ai/dsh-agent'",
     '- id: agent-loop',
@@ -165,6 +173,12 @@ export function renderCordisConfig(inputs: CordisInputs): string {
     "  name: '@deepseek-ai/dsh-fs-observation-policy'",
     '- id: tool-fs',
     "  name: '@deepseek-ai/dsh-tool-fs'",
+    '  config:',
+    '    applyPatch: false',
+    '# Per-session working directory; the shell, fs, and skill tools resolve',
+    '# relative paths through it.',
+    '- id: working-directory',
+    "  name: '@deepseek-ai/dsh-working-directory'",
     '',
     '# Skills installed by the platform under ~/.agents/skills.',
     '- id: skill',
@@ -185,7 +199,6 @@ export function renderCordisConfig(inputs: CordisInputs): string {
     '  config:',
     '    provider: spawn',
     '    toolName: subagent',
-    '    enableRunInBackground: false',
     '',
     '- id: tool-todo',
     "  name: '@deepseek-ai/dsh-tool-todo'",

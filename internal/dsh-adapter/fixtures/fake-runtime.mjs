@@ -36,6 +36,19 @@ t.onRequest(async (method, params) => {
       })
       return { messageId }
     }
+    case 'session/wait': {
+      const sid = params.sessionId
+      // `delegate`: a subagent finishes after the turn and wakes the agent.
+      if (mode === 'delegate') {
+        status(sid, 'running')
+        t.notify('session.stream', { sessionId: sid, frame: { type: 'chunk', attemptId: 'b', index: 0, chunk: { type: 'text-delta', index: 0, text: 'late' } } })
+        event(sid, 'turn/end', { reason: { kind: 'completed' } })
+        status(sid, 'idle')
+      }
+      // `wait-forever`: a subagent that never finishes, for a cancel to end.
+      if (mode === 'wait-forever') return new Promise(() => {})
+      return {}
+    }
     case 'session/cancel':
       event(params.sessionId, 'turn/end', { reason: { kind: 'aborted', reason: { kind: 'user' } } })
       status(params.sessionId, 'idle')

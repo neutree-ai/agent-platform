@@ -61,6 +61,26 @@ describe('DshRuntime', () => {
     await runtime.close()
   })
 
+  it('holds the turn open for the rounds its subagents wake', async () => {
+    const runtime = fakeRuntime('delegate')
+    await runtime.start()
+    const seen: string[] = []
+    await runtime.runTurn('s-1', 'hello', n => seen.push(describeNotification(n)))
+    expect(seen.slice(-4)).toEqual(['status:running', 'stream:chunk', 'event:turn/end', 'status:idle'])
+    expect(seen.filter(s => s === 'stream:chunk')).toHaveLength(2)
+    await runtime.close()
+  })
+
+  it('stops waiting on subagents when the turn is cancelled', async () => {
+    const runtime = fakeRuntime('wait-forever')
+    await runtime.start()
+    const turn = runtime.runTurn('s-1', 'hello', () => {})
+    await new Promise(resolve => setTimeout(resolve, 50))
+    await runtime.cancel('s-1')
+    await turn
+    await runtime.close()
+  })
+
   it('fails the turn, with the runtime stderr, when the process dies mid-turn', async () => {
     const runtime = fakeRuntime('crash')
     await runtime.start()
