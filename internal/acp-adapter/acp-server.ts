@@ -67,8 +67,26 @@ export interface AcpAgentServerConfig {
  * (ANSI-coloured log lines), which belongs in the agent's log, not the chat.
  */
 function workerLostMessage(err: { message?: unknown; data?: { restartable?: unknown } }) {
-  if (typeof err.data?.restartable !== 'boolean' || typeof err.message !== 'string') return undefined
+  if (typeof err.data?.restartable !== 'boolean' || typeof err.message !== 'string')
+    return undefined
   return err.message.split('\n')[0]
+}
+
+/**
+ * A short tag for codex-acp's `data.codexErrorInfo`, which is either a plain
+ * code (`"usageLimitExceeded"`) or a single-key object whose value may carry
+ * the HTTP status (`{ responseStreamDisconnected: { httpStatusCode: 502 } }`).
+ */
+function codexErrorTag(info: unknown): string | undefined {
+  if (typeof info === 'string') return info || undefined
+  if (info === null || typeof info !== 'object') return undefined
+  const [kind, details] = Object.entries(info)[0] ?? []
+  if (!kind) return undefined
+  const status =
+    details !== null && typeof details === 'object' && 'httpStatusCode' in details
+      ? (details as { httpStatusCode?: unknown }).httpStatusCode
+      : undefined
+  return typeof status === 'number' ? `${kind}, HTTP ${status}` : kind
 }
 
 function stepBudgetMessage(maxSteps: number): string {
@@ -665,7 +683,7 @@ export function createAcpAgentApp(config: AcpAgentServerConfig) {
           // ACP authRequired (-32000) arrives bare, without the provider's
           // response, so name the likely fix instead of echoing it.
           const cause = err.data?.message
-          const tag = err.data?.codex_error_info ?? err.data?.error_code
+          const tag = codexErrorTag(err.data?.codexErrorInfo) ?? err.data?.error_code
           const msg =
             err.code === ACP_AUTH_REQUIRED
               ? 'The model provider rejected the credentials (authentication required). Check the API key configured for this provider.'
