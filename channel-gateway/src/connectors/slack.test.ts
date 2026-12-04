@@ -406,6 +406,23 @@ describe('keepConnected', () => {
     expect(socket.start).toHaveBeenCalledTimes(2)
   })
 
+  it('retries a failed first start through the returned scheduler', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const socket = fakeSocket(['fail', 'fail', 'ok'])
+    const reconnect = keepConnected(socket, 'test', () => true)
+
+    await expect(socket.start()).rejects.toThrow()
+    reconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(socket.start).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(socket.start).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(socket.start).toHaveBeenCalledTimes(3)
+  })
+
   it('stops once the connector is no longer current', async () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'log').mockImplementation(() => {})

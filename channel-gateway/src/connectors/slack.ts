@@ -232,12 +232,15 @@ export function reconnectDelay(attempt: number): number {
  * `invalid_auth`, HTTP errors and network errors, which Slack returns
  * transiently during incidents — and nothing surfaces that it stopped, leaving
  * the connector silently deaf until the process restarts.
+ *
+ * Returns a function that schedules a reconnect attempt; call it when the
+ * first `start()` fails, since that failure emits no `disconnected`.
  */
 export function keepConnected(
   socket: { on(event: 'disconnected', listener: () => void): unknown; start(): Promise<unknown> },
   name: string,
   isCurrent: () => boolean,
-): void {
+): () => void {
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -261,6 +264,7 @@ export function keepConnected(
   }
 
   socket.on('disconnected', schedule)
+  return schedule
 }
 
 /** Start all enabled Slack connectors (called once at startup) */
@@ -805,9 +809,21 @@ Indexes are 1-based and match the attached images order.
     await dispatchJob(event, route)
   })
 
-  await socket.start()
+  // Register before the first connect so a failed start is retried rather
+  // than leaving the connector unregistered and deaf until the next restart.
   activeConnectors.set(connector.id, socket)
-  keepConnected(socket, connector.name, () => activeConnectors.get(connector.id) === socket)
+  const reconnect = keepConnected(
+    socket,
+    connector.name,
+    () => activeConnectors.get(connector.id) === socket,
+  )
+  try {
+    await socket.start()
+  } catch (e) {
+    console.error(`[Slack] ${connector.name}: initial connect failed:`, e)
+    reconnect()
+    return
+  }
   console.log(`[Slack] ${connector.name}: connected`)
 }
 
