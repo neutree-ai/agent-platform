@@ -2,16 +2,17 @@
  * The SDK JSON-RPC server plugin, extended for the platform.
  *
  * The stock `@deepseek-ai/dsh-sdk-jsonrpc-server` serves `initialize`,
- * `session/prompt`, and `shutdown`, and forwards the durable session log. Three
- * things the platform needs are missing from it, and each is one step here
- * around the stock server rather than a fork of it:
+ * `session/prompt`, `session/resume`, `session/wait`, and `shutdown`, and
+ * forwards the durable session log. Three things the platform needs are
+ * missing from it, and each is one step here around the stock server rather
+ * than a fork of it:
  *
- *  - **Resume.** The stock server calls `ctx.agents.create()` for any session
- *    id it has not served in this process, so a restarted runtime would fail
- *    the next prompt with an id collision and lose the conversation. The
- *    harness can resume — `ctx.agents.resume()`, including crash repair for a
- *    turn interrupted mid-flight — so on a prompt for an unserved id that
- *    persistence knows, resume it and hand the agent to the stock server.
+ *  - **Resume on prompt.** The stock server creates a session for any id it
+ *    has not served in this process and resumes only on an explicit
+ *    `session/resume`, so a restarted runtime would fail the next prompt with
+ *    an id collision. The client cannot tell a new session from a persisted
+ *    one, so on a prompt for an unserved id that persistence knows, the stock
+ *    resume — crash repair for an interrupted turn included — runs first.
  *  - **Token streaming.** Text and reasoning deltas are published only as the
  *    process-local `agent/assistant-stream` event, never into the log, so they
  *    are forwarded as `session.stream` notifications.
@@ -30,7 +31,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
 
 export const name = 'sdk-jsonrpc-server-platform'
-export const inject = ['agents', 'sessionPersistence']
+export const inject = ['agents', 'workingDirectory', 'sessionPersistence']
 
 export interface PlatformJsonRpcConfig {
   maxTokensAsSuccess?: boolean
@@ -49,10 +50,6 @@ interface LiveAgent {
   cancel(cause: { kind: 'user' }): void
 }
 
-interface AgentHandle {
-  agent: LiveAgent
-}
-
 /**
  * The harness services and event this plugin uses.
  *
@@ -62,12 +59,6 @@ interface AgentHandle {
  * its surface and independent of how the tree happens to hoist.
  */
 interface HarnessServices {
-  agents: {
-    resume(options: {
-      resumeSessionId: unknown
-      agentOptions?: { provider: string; model: string; maxTokens?: number }
-    }): Promise<AgentHandle>
-  }
   sessionPersistence: {
     stat(id: unknown): Promise<unknown | undefined>
   }
@@ -79,14 +70,7 @@ interface HarnessServices {
 
 /** The stock server's private session table — the one internal we depend on. */
 interface ServerInternals {
-  sessions: Map<string, { handle: AgentHandle }>
-}
-
-/** Route facts from the SDK handshake, mirrored so a resumed agent matches a created one. */
-interface RouteFacts {
-  provider: string
-  model: string
-  maxTokens?: number
+  sessions: Map<string, { handle: { agent: LiveAgent } }>
 }
 
 export function apply(ctx: Context & HarnessServices, config: PlatformJsonRpcConfig): void {
@@ -111,24 +95,20 @@ export function apply(ctx: Context & HarnessServices, config: PlatformJsonRpcCon
   if (!(internals.sessions instanceof Map)) {
     throw new Error(
       'dsh-platform-server: HarnessSdkJsonRpcServer no longer exposes a `sessions` Map; ' +
-        'the resume hook needs updating for this dsh version',
+        'the resume and cancel hooks need updating for this dsh version',
     )
   }
 
-  let route: RouteFacts | undefined
+  let initialized = false
   const resumptions = new Map<string, Promise<void>>()
 
   async function resumeIfPersisted(sessionId: string): Promise<void> {
     if (internals.sessions.has(sessionId)) return
     // No handshake yet: let the stock server raise its own protocol error.
-    if (route === undefined) return
+    if (!initialized) return
     // Genuinely new session — the stock create path is the correct one.
     if ((await ctx.sessionPersistence.stat(SessionId(sessionId))) === undefined) return
-    const handle = await ctx.agents.resume({
-      resumeSessionId: SessionId(sessionId),
-      agentOptions: route,
-    })
-    internals.sessions.set(sessionId, { handle })
+    await server.resume({ sessionId })
   }
 
   /** One resumption per id, shared by concurrent prompts, retried after failure. */
@@ -170,16 +150,11 @@ export function apply(ctx: Context & HarnessServices, config: PlatformJsonRpcCon
       // The composition loads asynchronously, so a handshake can arrive before
       // every plugin is up — MCP servers included.
       await ctx.get('loader')?.await()
-      const p = params as unknown as RouteFacts
-      route = {
-        provider: p.provider,
-        model: p.model,
-        ...(p.maxTokens === undefined ? {} : { maxTokens: p.maxTokens }),
-      }
     }
     if (method === 'session/prompt') await resumeOnce(sessionId)
     if (method === 'session/cancel') return cancel(sessionId)
     const result = await server.handleRequest(method, params)
+    if (method === 'initialize') initialized = true
     if (method === 'shutdown') {
       setImmediate(() => {
         void disposeAndExit()

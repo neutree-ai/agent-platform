@@ -8,7 +8,7 @@
  *
  * Two things differ from an ACP agent and shape the design:
  *
- *  - **Sessions are implicit.** dsh has no create/load call; a prompt names its
+ *  - **Sessions are implicit.** dsh has no create call; a prompt names its
  *    session and the runtime creates it, or the platform's server plugin
  *    resumes it from its persisted log. `createSession`/`loadSession`
  *    therefore only fix the id this bridge serves.
@@ -155,7 +155,10 @@ export class DshBridge {
     }
 
     return {
-      stopReason: stopReasonOf(turn.end?.kind),
+      // A stop that lands while subagents are still running ends the wait on
+      // them, not a model round, so the last round's own outcome can read
+      // `completed`.
+      stopReason: this.cancelRequested ? 'cancelled' : stopReasonOf(turn.end?.kind),
       usage: {
         inputTokens: turn.inputTokens,
         outputTokens: turn.outputTokens,
