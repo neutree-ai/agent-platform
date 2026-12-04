@@ -180,8 +180,11 @@ export async function loadConfig(): Promise<boolean> {
   // platform does not want is listed off explicitly:
   //   - memory / chatrecall: no native memory-like features
   //   - extensionmanager: would let the agent turn those back on itself
-  //   - analyze / apps / tom / skills / scheduler: overlap with platform
-  //     tools, skills and schedules, or have no client to drive them
+  //   - analyze / apps / tom / scheduler: overlap with platform tools and
+  //     schedules, or have no client to drive them
+  // Skills are not an extension: goose's core lists every skill under
+  // ~/.agents/skills in the system prompt and serves them via `load_skill`,
+  // which is how the platform-installed skills reach the model.
   const agentSettings = (config.agent_settings || '').trim()
   // Goose settings are YAML. Skip JSON (claude-code) and TOML key=value
   // (codex) content left over from a core switch.
@@ -207,7 +210,7 @@ export async function loadConfig(): Promise<boolean> {
     '    type: builtin',
     '    name: chatrecall',
     '    enabled: false',
-    ...['extensionmanager', 'analyze', 'apps', 'tom', 'skills', 'scheduler'].flatMap((name) => [
+    ...['extensionmanager', 'analyze', 'apps', 'tom', 'scheduler'].flatMap((name) => [
       `  ${name}:`,
       '    type: platform',
       `    name: ${name}`,
@@ -275,8 +278,8 @@ export async function loadSkills(): Promise<{ ok: boolean; failed: string[] }> {
     cpUrl: CP_URL,
     workspaceId: WORKSPACE_ID,
     cpHeaders: cpAuthHeaders(),
-    // Goose's Summon extension discovers Anthropic-style skills in
-    // ~/.agents/skills (global path).
+    // Goose discovers Anthropic-style skills in ~/.agents/skills (global
+    // path) and offers them through its core `load_skill` tool.
     skillsDir: join(home, '.agents', 'skills'),
     localBase: '/tmp',
     // Drafts (unpublished edits) live here on the persistent workspace volume so
