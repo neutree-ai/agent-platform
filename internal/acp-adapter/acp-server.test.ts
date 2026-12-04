@@ -268,6 +268,33 @@ describe('agent errors', () => {
     ])
   })
 
+  it.each([
+    ['a plain code', 'usageLimitExceeded', 'usageLimitExceeded'],
+    [
+      'a structured code',
+      { responseStreamDisconnected: { httpStatusCode: 502 } },
+      'responseStreamDisconnected, HTTP 502',
+    ],
+    ['a structured code without a status', { sandboxError: {} }, 'sandboxError'],
+  ])(
+    'tags the cause with codex-acp error info given as %s',
+    async (_label, codexErrorInfo, tag) => {
+      const agent = fakeBridge()
+      const app = createApp([agent.bridge])
+
+      const res = await chat(app)
+      await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+      agent.fail(
+        Object.assign(new Error('Internal error'), {
+          code: -32603,
+          data: { message: 'upstream failed', codexErrorInfo },
+        }),
+      )
+
+      expect(errors(await events(res))).toEqual([`upstream failed (${tag})`])
+    },
+  )
+
   it('keeps the whole message of any other error', async () => {
     const agent = fakeBridge()
     const app = createApp([agent.bridge])
