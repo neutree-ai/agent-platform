@@ -236,7 +236,6 @@ export async function loadConfig(): Promise<boolean> {
   )
 
   // Write ~/.codex/config.toml (model + provider + MCP servers)
-  const hasHttpMcp = Object.values(mcpServers).some((cfg: any) => cfg.url)
   hasMcpServers = Object.keys(mcpServers).length > 0
   const providerName = config.base_url ? 'custom' : 'openai'
   const agentSettings = (config.agent_settings || '').trim()
@@ -256,12 +255,10 @@ export async function loadConfig(): Promise<boolean> {
   const topLevel: [string, string][] = [
     ['model_provider', `"${providerName}"`],
     ['model', `"${model}"`],
-    ['disable_response_storage', 'true'],
     // Workspace pod is isolated; grant full access up front so codex skips
     // the sandbox-then-escalate dance that surfaces a spurious first-call failure.
     ['sandbox_mode', '"danger-full-access"'],
     ['approval_policy', '"never"'],
-    ...(hasHttpMcp ? ([['experimental_use_rmcp_client', 'true']] as [string, string][]) : []),
     // Must be a top-level key: written after a table header it parses as that
     // table's field and codex silently keeps warning about missing metadata.
     ...(profile.catalogPath

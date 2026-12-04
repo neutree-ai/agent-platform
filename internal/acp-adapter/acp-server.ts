@@ -58,6 +58,19 @@ export interface AcpAgentServerConfig {
   getMaxSteps?: () => number
 }
 
+/**
+ * The user-facing part of an error that says the agent lost its worker process.
+ *
+ * codex-acp restarts its app-server worker on the next request after the worker
+ * exits, and fails the prompt in flight with `data.restartable`. The first line
+ * of that message explains what happened; the rest is the worker's stderr tail
+ * (ANSI-coloured log lines), which belongs in the agent's log, not the chat.
+ */
+function workerLostMessage(err: { message?: unknown; data?: { restartable?: unknown } }) {
+  if (typeof err.data?.restartable !== 'boolean' || typeof err.message !== 'string') return undefined
+  return err.message.split('\n')[0]
+}
+
 function stepBudgetMessage(maxSteps: number): string {
   return `Reached this turn's step budget (${maxSteps} tool calls). Raise the workspace's max steps, or send a new message to continue from here.`
 }
@@ -660,7 +673,7 @@ export function createAcpAgentApp(config: AcpAgentServerConfig) {
                 ? tag
                   ? `${cause} (${tag})`
                   : cause
-                : err.message || JSON.stringify(err)
+                : workerLostMessage(err) || err.message || JSON.stringify(err)
           console.error(`[agent] Chat error session=${currentSessionId}:`, msg)
           await sink.write('message', JSON.stringify(translator.error(msg)))
           await sink.write('message', JSON.stringify(translator.sessionEnded('error')))

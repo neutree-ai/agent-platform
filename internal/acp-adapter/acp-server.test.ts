@@ -45,6 +45,7 @@ function fakeBridge(opts: { cancel?: () => Promise<void> } = {}) {
     bridge,
     promptStarted: () => settle !== null,
     finish: (stopReason: PromptResponse['stopReason']) => settle?.resolve({ stopReason }),
+    fail: (err: Error) => settle?.reject(err),
     toolCall: (toolCallId: string) =>
       handler?.onUpdate({
         sessionUpdate: 'tool_call',
@@ -237,6 +238,45 @@ describe('step budget', () => {
 
     expect(ended(await events(res))).toEqual(['completed'])
     expect(agent.bridge.cancel).not.toHaveBeenCalled()
+  })
+})
+
+describe('agent errors', () => {
+  function errors(evts: UniversalEvent[]) {
+    return evts.filter((e) => e.type === 'error').map((e) => (e as { message: string }).message)
+  }
+
+  it('reports only the explanation when the agent lost its worker process', async () => {
+    const agent = fakeBridge()
+    const app = createApp([agent.bridge])
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+    agent.fail(
+      Object.assign(
+        new Error(
+          'The Codex app-server was killed by SIGKILL. The agent starts it again on the next request.\n\u001b[2m2026-01-01T00:00:00Z\u001b[0m ERROR codex_app_server: something',
+        ),
+        { code: 1001, data: { exitCode: null, signal: 'SIGKILL', restartable: true } },
+      ),
+    )
+
+    const evts = await events(res)
+    expect(ended(evts)).toEqual(['error'])
+    expect(errors(evts)).toEqual([
+      'The Codex app-server was killed by SIGKILL. The agent starts it again on the next request.',
+    ])
+  })
+
+  it('keeps the whole message of any other error', async () => {
+    const agent = fakeBridge()
+    const app = createApp([agent.bridge])
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+    agent.fail(new Error('first line\nsecond line'))
+
+    expect(errors(await events(res))).toEqual(['first line\nsecond line'])
   })
 })
 
