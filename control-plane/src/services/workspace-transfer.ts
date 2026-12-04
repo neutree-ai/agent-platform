@@ -298,7 +298,7 @@ async function rewriteReferences(
               system_prompt = COALESCE(NULLIF(wc.system_prompt, ''), tv.system_prompt),
               mcp_config = COALESCE(NULLIF(wc.mcp_config, '{}'), tv.mcp_config::text, '{}'),
               agent_settings = COALESCE(NULLIF(wc.agent_settings, '{}'), tv.agent_settings::text, '{}'),
-              compute_resources = COALESCE(wc.compute_resources, tv.compute_resources),
+              compute_resources = COALESCE(NULLIF(wc.compute_resources, '{}'::jsonb), tv.compute_resources, '{}'::jsonb),
               updated_at = now()
          FROM template_versions tv
         WHERE wc.workspace_id = $1
