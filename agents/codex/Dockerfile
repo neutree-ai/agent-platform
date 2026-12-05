@@ -80,14 +80,16 @@ RUN case "$TARGETARCH" in amd64) UV_ARCH=x86_64 ;; arm64) UV_ARCH=aarch64 ;; \
     | tar xz --strip-components=1 -C /usr/local/bin \
         uv-${UV_ARCH}-unknown-linux-gnu/uv uv-${UV_ARCH}-unknown-linux-gnu/uvx
 
-# agent-browser (tarball ships every arch; pick by TARGETARCH)
+# agent-browser (pinned): the native binary ships in a per-platform package
 RUN case "$TARGETARCH" in amd64) AB_ARCH=x64 ;; arm64) AB_ARCH=arm64 ;; \
         *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; esac \
-    && npm pack agent-browser --pack-destination /tmp \
-    && tar xzf /tmp/agent-browser-*.tgz -C /tmp \
-    && cp /tmp/package/bin/agent-browser-linux-${AB_ARCH} /usr/local/bin/agent-browser \
+    && mkdir /tmp/agent-browser \
+    && npm pack @agent-browser/cli-linux-${AB_ARCH}-gnu@0.45.0 --pack-destination /tmp/agent-browser \
+    && tar xzf /tmp/agent-browser/*.tgz -C /tmp/agent-browser \
+    && cp /tmp/agent-browser/package/bin/agent-browser /usr/local/bin/agent-browser \
     && chmod +x /usr/local/bin/agent-browser \
-    && rm -rf /tmp/agent-browser-* /tmp/package
+    && /usr/local/bin/agent-browser --version \
+    && rm -rf /tmp/agent-browser
 
 # Install codex-acp globally (pre-install to avoid npx cold start).
 # Upstream rewrite: github.com/agentclientprotocol/codex-acp — a TypeScript ACP
