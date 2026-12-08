@@ -123,6 +123,7 @@ export async function loadConfig(): Promise<boolean> {
     join(WORKSPACE_DIR, '.claude/settings.json'),
     JSON.stringify(agentSettings, null, 2),
   )
+  trustWorkspaceDir()
   // Store api_key in memory only (never written to disk)
   _apiKey = config.api_key || ''
   writeFileSync(
@@ -138,6 +139,45 @@ export async function loadConfig(): Promise<boolean> {
     `[agent] Config written: model=${config.model} provider=${config.provider_type} prompt=${config.system_prompt.length}chars mcp=${config.mcp_config.length}chars maxTurns=${_maxTurns}`,
   )
   return true
+}
+
+/**
+ * Mark the workspace directory as trusted in the CLI's global config.
+ *
+ * The platform delivers `agent_settings` as the project's `.claude/settings.json`,
+ * and the CLI ignores a project's `permissions.allow` until the directory has
+ * been trusted — which normally happens through an interactive dialog this
+ * headless runtime never shows. Without it every allow-listed tool falls back
+ * to a permission round-trip.
+ */
+function trustWorkspaceDir(): void {
+  const globalConfigPath = join(process.env.HOME || '/root', '.claude.json')
+  let globalConfig: Record<string, any> = {}
+  if (existsSync(globalConfigPath)) {
+    try {
+      globalConfig = JSON.parse(readFileSync(globalConfigPath, 'utf-8'))
+    } catch (err) {
+      // The CLI owns this file; never replace one it may still be able to read.
+      console.warn(`[agent] Cannot parse ${globalConfigPath}, workspace not trusted: ${err}`)
+      return
+    }
+  }
+  if (typeof globalConfig !== 'object' || globalConfig === null || Array.isArray(globalConfig)) {
+    console.warn(`[agent] Unexpected shape in ${globalConfigPath}, workspace not trusted`)
+    return
+  }
+  const projects =
+    typeof globalConfig.projects === 'object' && globalConfig.projects !== null
+      ? globalConfig.projects
+      : {}
+  const project =
+    typeof projects[WORKSPACE_DIR] === 'object' && projects[WORKSPACE_DIR] !== null
+      ? projects[WORKSPACE_DIR]
+      : {}
+  if (project.hasTrustDialogAccepted === true) return
+  projects[WORKSPACE_DIR] = { ...project, hasTrustDialogAccepted: true }
+  globalConfig.projects = projects
+  writeFileSync(globalConfigPath, JSON.stringify(globalConfig, null, 2))
 }
 
 let _skillManager: SkillManager | null = null
