@@ -223,6 +223,46 @@ export function reconnectDelay(attempt: number): number {
   return Math.min(RECONNECT_BASE_MS * 2 ** (attempt - 1), RECONNECT_MAX_MS)
 }
 
+/** Budget for one connect: fetching the WSS URL plus the socket's hello. */
+const CONNECT_TIMEOUT_MS = 30_000
+
+/**
+ * Per-request budget for the WSS URL fetch. The client's own retries are
+ * disabled so a failed fetch surfaces to keepConnected(), which owns retrying.
+ */
+const SOCKET_WEB_CLIENT_OPTIONS = { timeout: 10_000, retryConfig: { retries: 0 } }
+
+type ConnectableSocket = {
+  on(event: 'disconnected', listener: () => void): unknown
+  start(): Promise<unknown>
+  disconnect(): Promise<unknown>
+}
+
+/**
+ * Run `socket.start()` with a deadline. `start()` waits for the socket to
+ * report connected or disconnected, and a connect that stalls in between
+ * never settles; on timeout the socket is torn down so a fresh attempt can
+ * take its place.
+ */
+async function startWithTimeout(
+  socket: ConnectableSocket,
+  timeoutMs = CONNECT_TIMEOUT_MS,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), timeoutMs)
+  })
+  try {
+    const result = await Promise.race([socket.start(), timeout])
+    if (result === 'timeout') {
+      socket.disconnect().catch(() => {})
+      throw new Error(`connect timed out after ${timeoutMs}ms`)
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Reconnect a socket whenever it drops, retrying until it connects or the
  * connector is stopped.
@@ -234,12 +274,13 @@ export function reconnectDelay(attempt: number): number {
  * the connector silently deaf until the process restarts.
  *
  * Returns a function that schedules a reconnect attempt; call it when the
- * first `start()` fails, since that failure emits no `disconnected`.
+ * first connect fails, since that failure emits no `disconnected`.
  */
 export function keepConnected(
-  socket: { on(event: 'disconnected', listener: () => void): unknown; start(): Promise<unknown> },
+  socket: ConnectableSocket,
   name: string,
   isCurrent: () => boolean,
+  timeoutMs = CONNECT_TIMEOUT_MS,
 ): () => void {
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -253,7 +294,7 @@ export function keepConnected(
       timer = null
       if (!isCurrent()) return
       try {
-        await socket.start()
+        await startWithTimeout(socket, timeoutMs)
         attempt = 0
         console.log(`[Slack] ${name}: reconnected`)
       } catch (e) {
@@ -324,6 +365,7 @@ export async function startOne(connectorId: string) {
     pingPongLoggingEnabled: true,
     clientPingTimeout: 30000,
     serverPingTimeout: 30000,
+    clientOptions: { ...SOCKET_WEB_CLIENT_OPTIONS },
   })
 
   // Get bot user ID to detect mentions
@@ -818,7 +860,7 @@ Indexes are 1-based and match the attached images order.
     () => activeConnectors.get(connector.id) === socket,
   )
   try {
-    await socket.start()
+    await startWithTimeout(socket)
   } catch (e) {
     console.error(`[Slack] ${connector.name}: initial connect failed:`, e)
     reconnect()
