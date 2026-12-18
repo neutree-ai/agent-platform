@@ -10,8 +10,11 @@ const RELATIONS = [
   'admin_token_daily_stats',
 ] as const
 
-const INTERACTIONS = `(count(*) FILTER (WHERE m.role = 'user') +
-  COALESCE(sum(m.event_count) FILTER (WHERE m.role = 'assistant'), 0))::integer`
+type WorkspaceRefreshMode = 'legacy' | 'full' | 'incremental'
+
+const INTERACTION_SUM = `(count(*) FILTER (WHERE m.role = 'user') +
+  COALESCE(sum(m.event_count) FILTER (WHERE m.role = 'assistant'), 0))`
+const INTERACTIONS = `${INTERACTION_SUM}::integer`
 
 export async function refreshAdminStats(forceFullRebuild = false): Promise<void> {
   const { rows } = await pool.query<{ relkind: string; workspace_daily_available: boolean }>(
@@ -47,11 +50,13 @@ export async function refreshAdminStats(forceFullRebuild = false): Promise<void>
          FROM public.admin_stats_watermark WHERE id = 1`,
     )
     const fullRebuild = forceFullRebuild || state.length === 0
-    await refreshInteractions(
-      client,
-      fullRebuild,
-      workspaceDailyAvailable ? fullRebuild || !state[0]?.workspace_daily_initialized : undefined,
-    )
+    const workspaceMode: WorkspaceRefreshMode = !workspaceDailyAvailable
+      ? 'legacy'
+      : fullRebuild || !state[0]?.workspace_daily_initialized
+        ? 'full'
+        : 'incremental'
+    await refreshWorkspaceInteractions(client, fullRebuild, workspaceMode)
+    await refreshInteractions(client, fullRebuild)
     await refreshTokens(client, fullRebuild, state[0]?.last_usage_id ?? '0')
     if (workspaceDailyAvailable && !state[0]?.workspace_daily_initialized) {
       await client.query(
@@ -72,25 +77,39 @@ export async function refreshAdminStats(forceFullRebuild = false): Promise<void>
 async function refreshWorkspaceInteractions(
   client: PoolClient,
   fullRebuild: boolean,
-  dailyRebuild: boolean | undefined,
+  mode: WorkspaceRefreshMode,
 ): Promise<void> {
-  if (dailyRebuild !== undefined) {
-    // shortcut: changes outside the recent window (including NULL dates) are
-    // repaired by the nightly rebuild, without scanning historical messages on ticks.
-    await client.query(
-      'DELETE FROM public.admin_workspace_daily_interactions WHERE $1::boolean OR day >= current_date - 7',
-      [dailyRebuild],
-    )
-    await client.query(
-      `INSERT INTO public.admin_workspace_daily_interactions (workspace_id, day, interactions)
-       SELECT m.workspace_id, m.created_at::date,
-              count(*) FILTER (WHERE m.role = 'user') +
-              COALESCE(sum(m.event_count) FILTER (WHERE m.role = 'assistant'), 0)
-         FROM public.messages m
-        WHERE $1::boolean OR m.created_at >= current_date - 7
-        GROUP BY m.workspace_id, m.created_at::date`,
-      [dailyRebuild],
-    )
+  if (mode !== 'legacy') {
+    const daily = `SELECT m.workspace_id, m.created_at::date AS day, ${INTERACTION_SUM} AS interactions
+                     FROM public.messages m
+                    ${mode === 'incremental' ? 'WHERE m.created_at >= current_date - 7' : ''}
+                    GROUP BY m.workspace_id, m.created_at::date`
+    if (mode === 'full') {
+      await client.query('DELETE FROM public.admin_workspace_daily_interactions')
+      await client.query(
+        `INSERT INTO public.admin_workspace_daily_interactions (workspace_id, day, interactions)
+         ${daily}`,
+      )
+    } else {
+      // Both operations share one snapshot and touch disjoint keys. The nightly
+      // rebuild handles older days and NULL dates. Filter before UPSERT to avoid
+      // locking unchanged rows on every tick.
+      await client.query(
+        `WITH recent AS MATERIALIZED (${daily}),
+         removed AS (
+           DELETE FROM public.admin_workspace_daily_interactions d
+            WHERE d.day >= current_date - 7
+              AND NOT EXISTS (SELECT 1 FROM recent r
+                               WHERE r.day = d.day AND r.workspace_id = d.workspace_id)
+         )
+         INSERT INTO public.admin_workspace_daily_interactions (workspace_id, day, interactions)
+         SELECT r.workspace_id, r.day, r.interactions FROM recent r
+           LEFT JOIN public.admin_workspace_daily_interactions d
+             ON d.day = r.day AND d.workspace_id = r.workspace_id AND d.day >= current_date - 7
+          WHERE d.interactions IS DISTINCT FROM r.interactions
+         ON CONFLICT (day, workspace_id) DO UPDATE SET interactions = EXCLUDED.interactions`,
+      )
+    }
     // Keep zero-interaction groups, but remove workspaces whose last day was deleted.
     await client.query(
       `DELETE FROM public.admin_workspace_stats stats
@@ -99,10 +118,12 @@ async function refreshWorkspaceInteractions(
     )
     await client.query(
       `INSERT INTO public.admin_workspace_stats AS stats (workspace_id, interactions)
-       SELECT workspace_id, sum(interactions)::integer
-         FROM public.admin_workspace_daily_interactions GROUP BY workspace_id
-       ON CONFLICT (workspace_id) DO UPDATE SET interactions = EXCLUDED.interactions
-         WHERE stats.interactions IS DISTINCT FROM EXCLUDED.interactions`,
+       SELECT totals.workspace_id, totals.interactions
+         FROM (SELECT workspace_id, sum(interactions)::integer AS interactions
+                 FROM public.admin_workspace_daily_interactions GROUP BY workspace_id) totals
+         LEFT JOIN public.admin_workspace_stats old USING (workspace_id)
+        WHERE old.interactions IS DISTINCT FROM totals.interactions
+       ON CONFLICT (workspace_id) DO UPDATE SET interactions = EXCLUDED.interactions`,
     )
     return
   }
@@ -121,12 +142,7 @@ async function refreshWorkspaceInteractions(
   )
 }
 
-async function refreshInteractions(
-  client: PoolClient,
-  fullRebuild: boolean,
-  workspaceDailyRebuild: boolean | undefined,
-): Promise<void> {
-  await refreshWorkspaceInteractions(client, fullRebuild, workspaceDailyRebuild)
+async function refreshInteractions(client: PoolClient, fullRebuild: boolean): Promise<void> {
   await client.query(
     'DELETE FROM public.admin_daily_stats WHERE $1::boolean OR date >= current_date - 7',
     [fullRebuild],

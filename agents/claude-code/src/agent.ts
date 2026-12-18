@@ -152,6 +152,34 @@ export function interruptSession(sessionId: string): boolean {
 }
 
 /**
+ * Keep `tasks` in step with the CLI's task lifecycle messages: a task enters
+ * when it runs in the background and leaves once it has ended. Housekeeping
+ * tasks are left out, since they never wake the main agent.
+ */
+export function trackBackgroundTask(tasks: Set<string>, message: SDKMessage): void {
+  if (message.type !== 'system') return
+  switch (message.subtype) {
+    case 'task_started':
+      if (message.is_backgrounded && !message.skip_transcript) tasks.add(message.task_id)
+      return
+    case 'task_updated': {
+      const { status, is_backgrounded } = message.patch
+      if (status && status !== 'pending' && status !== 'running' && status !== 'paused') {
+        tasks.delete(message.task_id)
+      } else if (is_backgrounded === true) {
+        tasks.add(message.task_id)
+      } else if (is_backgrounded === false) {
+        tasks.delete(message.task_id)
+      }
+      return
+    }
+    case 'task_notification':
+      tasks.delete(message.task_id)
+      return
+  }
+}
+
+/**
  * Restore the reason the SDK dropped when it turned a terminal error result
  * into a plain non-zero-exit error.
  */
@@ -383,6 +411,9 @@ export async function chat(
 
     let messageCount = 0
     let resultCount = 0
+    // Background tasks (run_in_background shells, monitors, sub-agents) whose
+    // completion will wake the main agent for another turn on this stream.
+    const backgroundTasks = new Set<string>()
     let firstMessageAt: number | null = null
     let firstAssistantAt: number | null = null
     for await (const message of messageStream) {
@@ -526,18 +557,30 @@ export async function chat(
 
       await callbacks.onMessage(message)
 
-      // `idle` is the CLI's turn-over signal: nothing is running and no
-      // background sub-agent is left to wake the main agent again. Ending the
-      // prompt now lets the SDK close stdin and the CLI exit, which ends this
-      // stream. An idle before the first result would be a startup state, not
-      // the end of this turn.
+      if (message.type === 'system') {
+        trackBackgroundTask(backgroundTasks, message)
+      }
+
+      // `idle` is the CLI's turn-over signal for the main agent. Ending the
+      // prompt lets the SDK close stdin and the CLI exit, which ends this
+      // stream. A background task still running will wake the main agent for
+      // another turn, and that turn needs stdin as its permission channel, so
+      // the release waits for the idle that follows the last task's end. An
+      // idle before the first result would be a startup state, not the end of
+      // this turn.
       if (
         resultCount > 0 &&
         message.type === 'system' &&
         message.subtype === 'session_state_changed' &&
         message.state === 'idle'
       ) {
-        releaseInput()
+        if (backgroundTasks.size === 0) {
+          releaseInput()
+        } else {
+          console.log(
+            `[chat] Idle with ${backgroundTasks.size} background task(s) running, keeping input open`,
+          )
+        }
       }
 
       // Deliberately no `break` on `result`. A background sub-agent keeps

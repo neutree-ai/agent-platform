@@ -18,12 +18,21 @@ import { pool } from './pool'
  * Each control-plane replica keeps its own map. A session is served by whichever
  * replica holds its stream, so overlap is rare, and the upsert takes GREATEST to
  * make a late flush from another replica harmless.
+ *
+ * At most one flush runs at a time. Successive batches touch the same live
+ * sessions, so overlapping flushes wait on each other's row locks; once a flush
+ * outlasts the interval (a slow or failing-over primary), each tick would add
+ * another waiter and hold another pool connection until the pool is exhausted.
+ * A tick that finds a flush in flight skips, and its beats merge into the next
+ * batch. Rows are locked in session id order so that concurrent upserts from
+ * different replicas cannot deadlock.
  */
 
 const FLUSH_MS = Number(process.env.SESSION_ACTIVITY_FLUSH_MS) || 10_000
 
 const pending = new Map<string, Date>()
 let timer: NodeJS.Timeout | null = null
+let inFlight = false
 
 /**
  * Record that `sessionId` is alive now. Returns immediately — the write happens
@@ -40,16 +49,18 @@ export function touchSessionActivity(sessionId: string): void {
 }
 
 /**
- * Write every pending beat as one statement.
+ * Write every pending beat as one statement, unless a previous flush is still
+ * running — then the beats stay pending for the next tick.
  *
  * The join against `sessions` filters out sessions deleted since their last
  * beat. Without it a single stale id would fail the foreign key and take the
  * whole batch — including every live session in it — down with it.
  */
-async function flushSessionActivity(): Promise<void> {
-  if (pending.size === 0) return
-  const batch = [...pending.entries()]
+export async function flushSessionActivity(): Promise<void> {
+  if (inFlight || pending.size === 0) return
+  const batch = [...pending.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   pending.clear()
+  inFlight = true
 
   try {
     await pool.query(
@@ -57,6 +68,7 @@ async function flushSessionActivity(): Promise<void> {
        SELECT u.id, u.ts
          FROM unnest($1::text[], $2::timestamptz[]) AS u(id, ts)
          JOIN sessions s ON s.id = u.id
+        ORDER BY u.id
        ON CONFLICT (session_id) DO UPDATE
          SET last_active_at = GREATEST(session_activity.last_active_at, EXCLUDED.last_active_at)`,
       [batch.map(([id]) => id), batch.map(([, ts]) => ts)],
@@ -65,5 +77,7 @@ async function flushSessionActivity(): Promise<void> {
     // Dropped beats are recoverable by definition — the next one is one throttle
     // window away, and readers fall back to sessions.last_active_at meanwhile.
     console.error('[SessionActivity] flush failed:', e instanceof Error ? e.message : e)
+  } finally {
+    inFlight = false
   }
 }

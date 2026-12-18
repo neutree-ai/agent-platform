@@ -4,18 +4,21 @@
  * `@deepseek-ai/dsh-sdk-client` would do this, but it depends on the whole
  * `dsh` CLI distribution to launch a named profile, while this adapter boots
  * its own composition. The wire itself is small — `initialize`,
- * `session/prompt`, `shutdown`, plus the platform server plugin's
- * `session/cancel` — so the client is spoken directly over the protocol
- * package's transport.
+ * `session/prompt`, `session/wait`, `shutdown`, plus the platform server
+ * plugin's `session/cancel` — so the client is spoken directly over the
+ * protocol package's transport.
  *
  * A turn is asynchronous on this wire: `session/prompt` answers once the
  * message is queued, with its id. The turn is the session's activity from the
- * log event that admits that message until the agent next reports `idle`.
+ * log event that admits that message until the agent next reports `idle` and
+ * then has no delegated work left. Subagents run detached from the tool call
+ * that starts them, and a finished one wakes its parent for another round, so
+ * the first `idle` can arrive before the answer the user asked for.
  */
 
 import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import type { Readable, Writable } from 'node:stream'
-import { JsonRpcLineTransport } from '@deepseek-ai/dsh-sdk-protocol'
+import { JsonRpcLineTransport, JsonRpcResponseError } from '@deepseek-ai/dsh-sdk-protocol'
 import type { DshNotification } from './types.js'
 
 /** Everything needed to spawn one runtime, resolved at launch time. */
@@ -54,6 +57,8 @@ export class DshRuntime {
   private stderrTail = ''
   private exited: Promise<string> | undefined
   private hasExited = false
+  /** Aborted by `cancel`, so the turn stops waiting on delegated work. */
+  private turnAbort: AbortController | undefined
 
   constructor(
     private readonly spec: DshLaunchSpec,
@@ -138,6 +143,8 @@ export class DshRuntime {
       else deliver(notification)
     }
 
+    const abort = new AbortController()
+    this.turnAbort = abort
     this.listeners.add(listener)
     try {
       const receipt = (await this.untilExit(
@@ -152,18 +159,49 @@ export class DshRuntime {
       messageId = receipt.messageId
       for (const notification of early.splice(0)) deliver(notification)
       await this.untilExit(done)
+      await this.waitForDelegatedWork(sessionId, abort.signal)
     } finally {
       this.listeners.delete(listener)
+      if (this.turnAbort === abort) this.turnAbort = undefined
     }
   }
 
-  /** Abort the session's active turn. The runtime and the session stay up. */
+  /**
+   * Hold the turn open until the session's subagents finish and every round
+   * they wake in the parent is over. The runtime answers `session/wait` only
+   * after the notifications of that work, so they all reach this turn.
+   */
+  private async waitForDelegatedWork(sessionId: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return
+    try {
+      await this.untilExit(this.requireTransport().request('session/wait', { sessionId }, signal))
+    } catch (error) {
+      if (error instanceof DshRuntimeDiedError) throw error
+      if (signal.aborted) return
+      // The turn itself has settled and its log already carries the outcome;
+      // a wait the runtime refuses only means delegated work is not followed.
+      if (error instanceof JsonRpcResponseError) {
+        console.warn(`[dsh-runtime] session/wait failed: ${error.message}`)
+        return
+      }
+      throw error
+    }
+  }
+
+  /**
+   * Abort the session's active turn and stop waiting on its delegated work.
+   * The runtime and the session stay up.
+   */
   async cancel(sessionId: string): Promise<void> {
-    await withTimeout(
-      this.requireTransport().request('session/cancel', { sessionId }),
-      CANCEL_TIMEOUT_MS,
-      'dsh runtime cancel',
-    )
+    try {
+      await withTimeout(
+        this.requireTransport().request('session/cancel', { sessionId }),
+        CANCEL_TIMEOUT_MS,
+        'dsh runtime cancel',
+      )
+    } finally {
+      this.turnAbort?.abort()
+    }
   }
 
   /** Ask the runtime to shut down, and end the process if it does not. */

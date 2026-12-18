@@ -365,6 +365,7 @@ describe('keepConnected', () => {
       start: vi.fn(async () => {
         if (results.shift() === 'fail') throw new Error('invalid_auth')
       }),
+      disconnect: vi.fn(async () => {}),
     })
     return socket
   }
@@ -403,6 +404,42 @@ describe('keepConnected', () => {
     socket.emit('disconnected')
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(2_000)
+    expect(socket.start).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries a failed first start through the returned scheduler', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const socket = fakeSocket(['fail', 'fail', 'ok'])
+    const reconnect = keepConnected(socket, 'test', () => true)
+
+    await expect(socket.start()).rejects.toThrow()
+    reconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(socket.start).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(socket.start).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(socket.start).toHaveBeenCalledTimes(3)
+  })
+
+  it('abandons a connect that never settles and retries', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const socket = fakeSocket(['ok'])
+    socket.start.mockImplementationOnce(() => new Promise(() => {}))
+    keepConnected(socket, 'test', () => true, 1_000)
+
+    socket.emit('disconnected')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(socket.start).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(socket.disconnect).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(socket.start).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(socket.start).toHaveBeenCalledTimes(2)
   })
 

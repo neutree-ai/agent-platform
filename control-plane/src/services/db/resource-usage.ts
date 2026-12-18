@@ -214,7 +214,7 @@ export interface WorkspaceFootprint {
 export async function listUserWorkspaceFootprints(userId: string): Promise<WorkspaceFootprint[]> {
   const { rows } = await pool.query(
     `SELECT w.id, w.name, w.status, p.runtime_mode,
-            COALESCE(wc.compute_resources, '{}'::jsonb) AS resources,
+            COALESCE(p.spec->'resources', '{}'::jsonb) AS resources,
             GREATEST(
               w.created_at,
               COALESCE((SELECT MAX(s.last_active_at) FROM sessions s WHERE s.workspace_id = w.id),
@@ -224,7 +224,6 @@ export async function listUserWorkspaceFootprints(userId: string): Promise<Works
             ) AS last_used
        FROM workspaces w
        JOIN workspace_placements p ON p.workspace_id = w.id
-       LEFT JOIN workspace_config wc ON wc.workspace_id = w.id
       WHERE w.user_id = $1 AND w.is_system = false AND p.desired_phase <> 'deleted'`,
     [userId],
   )

@@ -8,7 +8,7 @@
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "^0.14.1",
-    "@deepseek-ai/dsh-sdk-protocol": "0.1.7-rc.2",
+    "@deepseek-ai/dsh-sdk-protocol": "0.2.2-rc.5",
     "@types/node": "^22.0.0",
     "vitest": "^2.1.0"
   },

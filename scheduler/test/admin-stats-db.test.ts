@@ -165,7 +165,13 @@ test(
       },
     )
     const dailySnapshot = async () =>
-      normalized((await fixture.query('SELECT * FROM admin_workspace_daily_interactions')).rows)
+      normalized(
+        (
+          await fixture.query(
+            'SELECT xmin::text AS version, * FROM admin_workspace_daily_interactions',
+          )
+        ).rows,
+      )
     await t.test(
       'daily-cache initialization rolls back and retries independently of tokens',
       async () => {
@@ -246,12 +252,38 @@ test(
           oldWorkspaceDay,
         )
         const beforeRetry = await snapshot()
+        // Include xmin to catch delete/reinsert or no-op updates with identical totals.
         const dailyBeforeRetry = await dailySnapshot()
         await refreshAdminStats()
         assert.deepEqual(await snapshot(), beforeRetry)
         assert.deepEqual(await dailySnapshot(), dailyBeforeRetry)
       },
     )
+    await t.test('a changed day leaves other recent cache rows untouched', async () => {
+      const versions = async () =>
+        (
+          await fixture.query(
+            `SELECT workspace_id, day = current_date AS today, xmin::text AS version
+           FROM admin_workspace_daily_interactions
+          WHERE day >= current_date - 7 ORDER BY workspace_id, day`,
+          )
+        ).rows
+      const before = await versions()
+      await fixture.query(
+        "INSERT INTO messages (id, workspace_id, role, created_at) VALUES ('one-more', 'w1', 'user', current_date)",
+      )
+      await refreshAdminStats()
+      await assertMatchesFull()
+      const after = await versions()
+      assert.ok(before.length > 1)
+      assert.equal(after.length, before.length)
+      assert.deepEqual(
+        after
+          .filter((row, i) => row.version !== before[i].version)
+          .map(({ workspace_id, today }) => [workspace_id, today]),
+        [['w1', true]],
+      )
+    })
     await t.test(
       'recent deletions remove empty days and workspaces but keep zero-interaction groups',
       async () => {

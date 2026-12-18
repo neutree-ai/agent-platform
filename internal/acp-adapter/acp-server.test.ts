@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UniversalEvent } from '../types/events.js'
-import { type AgentBridge, type PromptResponse, hasChildProcess } from './acp-bridge.js'
+import {
+  type AcpSessionHandler,
+  type AgentBridge,
+  type PromptResponse,
+  type SessionUpdate,
+  hasChildProcess,
+} from './acp-bridge.js'
 import { type AcpAgentServerConfig, createAcpAgentApp } from './acp-server.js'
 
 const SESSION = 'session-1'
@@ -17,11 +23,14 @@ function fakeBridge(opts: { cancel?: () => Promise<void> } = {}) {
     resolve: (r: PromptResponse) => void
     reject: (e: Error) => void
   } | null = null
+  let handler: AcpSessionHandler | null = null
   const bridge: AgentBridge = {
     start: async () => {},
     createSession: async () => SESSION,
     loadSession: async (id) => id,
-    registerHandler: () => {},
+    registerHandler: (_id, h) => {
+      handler = h
+    },
     unregisterHandler: () => {},
     waitForMcpReady: async () => {},
     prompt: () =>
@@ -36,10 +45,17 @@ function fakeBridge(opts: { cancel?: () => Promise<void> } = {}) {
     bridge,
     promptStarted: () => settle !== null,
     finish: (stopReason: PromptResponse['stopReason']) => settle?.resolve({ stopReason }),
+    fail: (err: Error) => settle?.reject(err),
+    toolCall: (toolCallId: string) =>
+      handler?.onUpdate({
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        title: 'run',
+      } as SessionUpdate),
   }
 }
 
-function createApp(bridges: AgentBridge[]) {
+function createApp(bridges: AgentBridge[], extra: Partial<AcpAgentServerConfig> = {}) {
   const config: AcpAgentServerConfig = {
     agentType: 'test',
     capabilities: {} as AcpAgentServerConfig['capabilities'],
@@ -49,6 +65,7 @@ function createApp(bridges: AgentBridge[]) {
     loadConfig: async () => true,
     loadSkills: async () => ({ ok: true, failed: [] }),
     loadCredentials: async () => true,
+    ...extra,
   }
   const { app, setBridgeFactory } = createAcpAgentApp(config)
   setBridgeFactory(async () => {
@@ -163,6 +180,130 @@ describe('interrupt', () => {
     expect(bridge.bridge.destroy).not.toHaveBeenCalled()
     bridge.finish('end_turn')
     expect(ended(await events(second))).toEqual(['completed'])
+  })
+})
+
+describe('step budget', () => {
+  beforeEach(() => {
+    process.env.INTERRUPT_GRACE_MS = '50'
+  })
+
+  function errors(evts: UniversalEvent[]) {
+    return evts.filter((e) => e.type === 'error').map((e) => (e as { message: string }).message)
+  }
+
+  it('interrupts the turn at the tool call past the budget and reports the budget', async () => {
+    const agent = fakeBridge()
+    const app = createApp([agent.bridge], { getMaxSteps: () => 2 })
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+    agent.toolCall('a')
+    agent.toolCall('b')
+    expect(agent.bridge.cancel).not.toHaveBeenCalled()
+    agent.toolCall('c')
+    agent.toolCall('d')
+    expect(agent.bridge.cancel).toHaveBeenCalledTimes(1)
+    agent.finish('cancelled')
+
+    const evts = await events(res)
+    expect(ended(evts)).toEqual(['error'])
+    expect(errors(evts)).toEqual([expect.stringContaining('step budget (2 tool calls)')])
+  })
+
+  it('reports the budget when the agent never answers the interrupt', async () => {
+    const stuck = fakeBridge()
+    const app = createApp([stuck.bridge], { getMaxSteps: () => 1 })
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(stuck.promptStarted()).toBe(true))
+    stuck.toolCall('a')
+    stuck.toolCall('b')
+
+    const evts = await events(res)
+    expect(ended(evts)).toEqual(['error'])
+    expect(errors(evts)).toEqual([expect.stringContaining('step budget (1 tool calls)')])
+    expect(stuck.bridge.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a turn within its budget alone', async () => {
+    const agent = fakeBridge()
+    const app = createApp([agent.bridge], { getMaxSteps: () => 2 })
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+    agent.toolCall('a')
+    agent.toolCall('b')
+    agent.finish('end_turn')
+
+    expect(ended(await events(res))).toEqual(['completed'])
+    expect(agent.bridge.cancel).not.toHaveBeenCalled()
+  })
+})
+
+describe('agent errors', () => {
+  function errors(evts: UniversalEvent[]) {
+    return evts.filter((e) => e.type === 'error').map((e) => (e as { message: string }).message)
+  }
+
+  it('reports only the explanation when the agent lost its worker process', async () => {
+    const agent = fakeBridge()
+    const app = createApp([agent.bridge])
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+    agent.fail(
+      Object.assign(
+        new Error(
+          'The Codex app-server was killed by SIGKILL. The agent starts it again on the next request.\n\u001b[2m2026-01-01T00:00:00Z\u001b[0m ERROR codex_app_server: something',
+        ),
+        { code: 1001, data: { exitCode: null, signal: 'SIGKILL', restartable: true } },
+      ),
+    )
+
+    const evts = await events(res)
+    expect(ended(evts)).toEqual(['error'])
+    expect(errors(evts)).toEqual([
+      'The Codex app-server was killed by SIGKILL. The agent starts it again on the next request.',
+    ])
+  })
+
+  it.each([
+    ['a plain code', 'usageLimitExceeded', 'usageLimitExceeded'],
+    [
+      'a structured code',
+      { responseStreamDisconnected: { httpStatusCode: 502 } },
+      'responseStreamDisconnected, HTTP 502',
+    ],
+    ['a structured code without a status', { sandboxError: {} }, 'sandboxError'],
+  ])(
+    'tags the cause with codex-acp error info given as %s',
+    async (_label, codexErrorInfo, tag) => {
+      const agent = fakeBridge()
+      const app = createApp([agent.bridge])
+
+      const res = await chat(app)
+      await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+      agent.fail(
+        Object.assign(new Error('Internal error'), {
+          code: -32603,
+          data: { message: 'upstream failed', codexErrorInfo },
+        }),
+      )
+
+      expect(errors(await events(res))).toEqual([`upstream failed (${tag})`])
+    },
+  )
+
+  it('keeps the whole message of any other error', async () => {
+    const agent = fakeBridge()
+    const app = createApp([agent.bridge])
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+    agent.fail(new Error('first line\nsecond line'))
+
+    expect(errors(await events(res))).toEqual(['first line\nsecond line'])
   })
 })
 

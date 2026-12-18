@@ -176,6 +176,7 @@ export async function loadConfig(): Promise<boolean> {
     return false
   }
   const config = await resp.json()
+  _maxSteps = readMaxSteps(config.max_steps)
 
   if (config.user_display_name) {
     _userDisplayName = config.user_display_name
@@ -235,7 +236,6 @@ export async function loadConfig(): Promise<boolean> {
   )
 
   // Write ~/.codex/config.toml (model + provider + MCP servers)
-  const hasHttpMcp = Object.values(mcpServers).some((cfg: any) => cfg.url)
   hasMcpServers = Object.keys(mcpServers).length > 0
   const providerName = config.base_url ? 'custom' : 'openai'
   const agentSettings = (config.agent_settings || '').trim()
@@ -255,12 +255,10 @@ export async function loadConfig(): Promise<boolean> {
   const topLevel: [string, string][] = [
     ['model_provider', `"${providerName}"`],
     ['model', `"${model}"`],
-    ['disable_response_storage', 'true'],
     // Workspace pod is isolated; grant full access up front so codex skips
     // the sandbox-then-escalate dance that surfaces a spurious first-call failure.
     ['sandbox_mode', '"danger-full-access"'],
     ['approval_policy', '"never"'],
-    ...(hasHttpMcp ? ([['experimental_use_rmcp_client', 'true']] as [string, string][]) : []),
     // Must be a top-level key: written after a table header it parses as that
     // table's field and codex silently keeps warning about missing metadata.
     ...(profile.catalogPath
@@ -339,9 +337,29 @@ export async function loadConfig(): Promise<boolean> {
   }
 
   console.log(
-    `[agent] Config written: model=${config.model} provider=${config.provider_type} prompt=${prompt.length}chars catalog=${profile.catalogPath ? 'yes' : 'no'}`,
+    `[agent] Config written: model=${config.model} provider=${config.provider_type} prompt=${prompt.length}chars catalog=${profile.catalogPath ? 'yes' : 'no'} maxSteps=${_maxSteps}`,
   )
   return true
+}
+
+/**
+ * The step budget used when the workspace sets none. Codex has no budget of
+ * its own, so this matches the claude-code core's default.
+ */
+export const DEFAULT_MAX_STEPS = 100
+let _maxSteps = DEFAULT_MAX_STEPS
+
+// Guards a malformed config payload, not the operator's choice of number: a
+// workspace that asks for a big budget gets it.
+function readMaxSteps(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_MAX_STEPS
+  const n = Math.floor(raw)
+  return n >= 1 ? n : DEFAULT_MAX_STEPS
+}
+
+/** The workspace's step budget, enforced per turn by the ACP adapter. */
+export function getMaxSteps(): number {
+  return _maxSteps
 }
 
 let _skillManager: SkillManager | null = null
