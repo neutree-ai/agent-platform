@@ -588,6 +588,7 @@ sandboxes.openapi(
       const files = await sandbox.listFiles(c.req.param('id'), path, pattern)
       return c.json({ files: files as any[] }, 200)
     } catch (e: any) {
+      if (sandbox.isNotFoundError(e)) return c.json({ error: e.message }, 404)
       return c.json({ error: e.message }, 500)
     }
   },

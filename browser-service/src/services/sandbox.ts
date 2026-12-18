@@ -21,14 +21,31 @@ function headers(): Record<string, string> {
   return h
 }
 
+export class SandboxServiceError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(`Sandbox service ${status}: ${body}`)
+  }
+
+  /** The upstream `{ error }` message, falling back to the raw body. */
+  get detail(): string {
+    try {
+      const parsed = JSON.parse(this.body)
+      if (typeof parsed?.error === 'string') return parsed.error
+    } catch {}
+    return this.body
+  }
+}
+
 async function api<T>(path: string, opts?: RequestInit): Promise<T> {
   const res = await fetch(`${SANDBOX_SERVICE_URL}${path}`, {
     ...opts,
     headers: { ...headers(), ...opts?.headers },
   })
   if (!res.ok) {
-    const body = await res.text()
-    throw new Error(`Sandbox service ${res.status}: ${body}`)
+    throw new SandboxServiceError(res.status, await res.text())
   }
   return res.json() as T
 }

@@ -5,9 +5,15 @@ import {
   type FileInfo,
   type ListSandboxesResponse,
   Sandbox,
+  SandboxApiException,
   type SandboxInfo,
   SandboxManager,
 } from '@alibaba-group/opensandbox'
+
+/** True when the sandbox reports that the requested path does not exist. */
+export function isNotFoundError(e: unknown): boolean {
+  return e instanceof SandboxApiException && e.statusCode === 404
+}
 
 const OPENSANDBOX_URL = process.env.OPENSANDBOX_URL || 'http://opensandbox-server.default.svc'
 
@@ -459,6 +465,9 @@ export async function statFile(sandboxId: string, path: string): Promise<FileInf
   try {
     const info = await sbx.files.getFileInfo([path])
     return info[path] ?? null
+  } catch (e) {
+    if (isNotFoundError(e)) return null
+    throw e
   } finally {
     await sbx.close()
   }
