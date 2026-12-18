@@ -12,6 +12,7 @@ import {
 import { getWorkspace } from '../../services/db/workspaces'
 import { UsageNotDrained } from '../../services/usage/teardown'
 import { destroyWorkspace, stopWorkspace } from '../../services/workspace-lifecycle'
+import { startWorkspaceInstance } from '../../services/workspace-reconcile'
 import {
   TransferRejected,
   assertTransferable,
@@ -137,6 +138,25 @@ workspaces.post('/:id/stop', async (c) => {
     return c.json({ success: true })
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : 'Failed to stop workspace' }, 500)
+  }
+})
+
+// Admin start: the counterpart of admin stop, so an operator can bring a
+// workspace back after stopping it (e.g. around storage maintenance). Same
+// orchestration as the owner start route; the admin middleware is the only
+// authorization.
+workspaces.post('/:id/start', async (c) => {
+  const id = c.req.param('id')
+  const workspace = await getWorkspace(id)
+  if (!workspace) {
+    return c.json({ error: 'Workspace not found' }, 404)
+  }
+  try {
+    console.log(`[Admin] Start workspace=${id}`)
+    const { rebuilt } = await startWorkspaceInstance(workspace.id)
+    return c.json({ success: true, rebuilt })
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : 'Failed to start workspace' }, 500)
   }
 })
 
