@@ -319,8 +319,15 @@ browsers.openapi(
       return c.json({ error: 'Not found' }, 404)
     }
     const { path, pattern } = c.req.valid('query')
-    const files = await sandbox.listFiles(c.req.param('id'), path, pattern)
-    return c.json({ files }, 200)
+    try {
+      const files = await sandbox.listFiles(c.req.param('id'), path, pattern)
+      return c.json({ files }, 200)
+    } catch (e) {
+      if (e instanceof sandbox.SandboxServiceError && e.status === 404) {
+        return c.json({ error: e.detail }, 404)
+      }
+      throw e
+    }
   },
 )
 
