@@ -57,6 +57,7 @@ single `data: <json>\n\n` line.
 | `mode` | enum: stream, sync, async | No |  |
 | `stream` | boolean | No |  |
 | `reflect_store_id` | string | No |  |
+| `schedule_id` | string (uuid) | No |  |
 
 **`images` fields:**
 

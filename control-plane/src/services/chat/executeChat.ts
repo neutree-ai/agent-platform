@@ -45,6 +45,11 @@ interface ExecuteChatOpts {
    * passes sessionId for its cron trigger).
    */
   reflectStoreId?: string | null
+  /**
+   * The schedule this turn runs, recorded on the session when the turn creates
+   * one. The caller validates that it belongs to the workspace.
+   */
+  scheduleId?: string | null
 }
 
 /**
@@ -249,6 +254,7 @@ export async function executeChat(opts: ExecuteChatOpts): Promise<Response> {
       userImages: images,
       callerUserId,
       source,
+      scheduleId: opts.scheduleId,
       reconnectFactory: async (sid) => {
         try {
           const resp = await fetch(`${address}/sessions/${encodeURIComponent(sid)}/reconnect`, {

@@ -28,6 +28,7 @@ function toApiSession(s: SessionWithPreview) {
     status: s.status,
     chat_status: s.chat_status,
     source: s.source,
+    schedule_id: s.schedule_id,
     created_at: s.created_at,
     last_active_at: s.last_active_at,
     message_count: s.message_count,
@@ -147,6 +148,15 @@ const listSessionsRoute = createRoute({
       // Exclusion, not inclusion, so a saved filter can't hide a source type
       // that didn't exist when it was saved.
       exclude_sources: z.string().optional(),
+      source: z
+        .string()
+        .optional()
+        .describe("Comma-separated sources to keep, e.g. 'schedule,webhook'."),
+      schedule_id: z
+        .string()
+        .uuid()
+        .optional()
+        .describe('Keep only sessions started by this schedule.'),
       // Comma-separated coarse statuses to keep: human | agent | idle.
       status: z.string().optional(),
       // ISO instant; keeps sessions active at or after it.
@@ -259,6 +269,8 @@ read.openapi(listSessionsRoute, async (c) => {
     offset = 0,
     starred,
     exclude_sources,
+    source,
+    schedule_id,
     status,
     active_after,
   } = c.req.valid('query')
@@ -271,6 +283,8 @@ read.openapi(listSessionsRoute, async (c) => {
     offset,
     starredOnly: starred === 'true',
     excludeSources: csv(exclude_sources),
+    sources: csv(source),
+    scheduleId: schedule_id,
     statuses: csv(status),
     activeAfter: active_after,
   })

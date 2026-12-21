@@ -2,6 +2,7 @@ import type { ApiMessage, ChatBody } from '../../../../internal/types/api'
 import { aggregateChatStream, awaitSessionId } from '../../lib/sse-aggregate'
 import { countOpenAgentCalls } from '../db/agent-calls'
 import { getMessages } from '../db/messages'
+import { getSchedule } from '../db/schedules'
 import type { Workspace } from '../db/types'
 import { executeChat } from './executeChat'
 import { resolveChatMode } from './request'
@@ -41,6 +42,13 @@ export async function dispatchChatTurn(opts: DispatchChatTurnOpts): Promise<Resp
   const mode = resolveChatMode(body, acceptHeader)
   const sessionId = body.session_id ?? null
 
+  if (body.schedule_id) {
+    const schedule = await getSchedule(body.schedule_id)
+    if (schedule?.workspace_id !== workspace.id) {
+      return jsonResponse({ error: 'Schedule not found for this workspace' }, 400)
+    }
+  }
+
   const sseResponse = await executeChat({
     workspace,
     message: body.message,
@@ -50,6 +58,7 @@ export async function dispatchChatTurn(opts: DispatchChatTurnOpts): Promise<Resp
     callerUserId,
     taskId: taskId ?? null,
     reflectStoreId: body.reflect_store_id ?? null,
+    scheduleId: body.schedule_id ?? null,
   })
 
   const ct = sseResponse.headers.get('Content-Type') ?? ''

@@ -61,6 +61,8 @@ export interface Session {
   chat_status: string
   /** How the session was created: 'web' | 'agent' | 'schedule' | 'slack' | 'wecom' | 'webhook'. */
   source: string
+  /** The schedule that started the session; may since have been deleted. */
+  schedule_id: string | null
   created_at: string
   last_active_at: string
   last_turn_stats: SessionTurnStats | null
