@@ -200,6 +200,7 @@ function toApiSession(s: any): ApiSession {
     status: s.status,
     chat_status: s.chat_status,
     source: s.source ?? 'web',
+    schedule_id: s.schedule_id ?? null,
     created_at: s.created_at,
     last_active_at: s.last_active_at,
     message_count: s.message_count ?? 0,

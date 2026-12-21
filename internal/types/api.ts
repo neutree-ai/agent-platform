@@ -245,6 +245,12 @@ export const ApiSessionSchema = z.object({
   chat_status: z.string(),
   /** How the session was created: 'web' | 'agent' | 'schedule' | 'slack' | 'wecom' | 'webhook'. New connector types may add values, so kept as a free string. */
   source: z.string(),
+  schedule_id: z
+    .string()
+    .nullable()
+    .describe(
+      'The schedule that started this session. Kept after the schedule is deleted. Null when `source` is not `schedule`, and for sessions created before this field was recorded.',
+    ),
   created_at: z.string(),
   last_active_at: z.string(),
   message_count: z.number().int(),
@@ -1808,6 +1814,12 @@ export const ChatBodySchema = z.object({
    * duration of the turn. Not for direct API callers to set themselves.
    */
   reflect_store_id: z.string().optional(),
+  /**
+   * Set by the scheduler to the schedule this turn runs, and recorded on the
+   * session it creates. Must be a schedule of the target workspace. Not for
+   * direct API callers to set themselves.
+   */
+  schedule_id: z.string().uuid().optional(),
 })
 export type ChatBody = z.infer<typeof ChatBodySchema>
 

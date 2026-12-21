@@ -13,6 +13,8 @@
 | `offset` | query | integer,null | No |  |
 | `starred` | query | enum: true, false | No |  |
 | `exclude_sources` | query | string | No |  |
+| `source` | query | string | No | Comma-separated sources to keep, e.g. 'schedule,webhook'. |
+| `schedule_id` | query | string (uuid) | No | Keep only sessions started by this schedule. |
 | `status` | query | string | No |  |
 | `active_after` | query | string (date-time) | No |  |
 
@@ -40,6 +42,7 @@
 | `status` | string | Yes |  |
 | `chat_status` | string | Yes |  |
 | `source` | string | Yes |  |
+| `schedule_id` | string,null | Yes | The schedule that started this session. Kept after the schedule is deleted. Null when `source` is not `schedule`, and for sessions created before this field was recorded. |
 | `created_at` | string | Yes |  |
 | `last_active_at` | string | Yes |  |
 | `message_count` | integer | Yes |  |

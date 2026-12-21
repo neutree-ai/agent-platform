@@ -311,6 +311,7 @@ async function executeJob(job: Job<JobData>, boss: PgBoss): Promise<JobResult> {
       onSessionStarted,
       failure,
       reflectStoreId,
+      triggerPayload?.schedule_id as string | undefined,
     )
 
     // If resuming failed, fallback to a fresh session
@@ -608,6 +609,7 @@ async function startAndConsumeSession(
   onSessionStarted?: (sessionId: string) => void,
   failure?: { message?: string },
   reflectStoreId?: string,
+  scheduleId?: string,
 ): Promise<JobResult | null> {
   const body = JSON.stringify({
     message: prompt,
@@ -615,6 +617,7 @@ async function startAndConsumeSession(
     ...(source ? { source } : {}),
     ...(images?.length ? { images } : {}),
     ...(reflectStoreId ? { reflect_store_id: reflectStoreId } : {}),
+    ...(scheduleId ? { schedule_id: scheduleId } : {}),
   })
   console.log(
     `[Scheduler] POST /chat workspace=${workspaceId} session=${sessionId ?? '(new)'} source=${source ?? '-'} images=${images?.length ?? 0} body_bytes=${body.length}`,

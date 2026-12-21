@@ -353,6 +353,8 @@ interface InterceptedSSEOptions {
   userImages?: Array<{ data: string; media_type: string }> | null
   callerUserId?: string
   source?: string
+  /** The schedule this turn runs; recorded on the session if one is created. */
+  scheduleId?: string | null
   /**
    * Optional reconnect factory. When provided and the primary agent
    * stream ends before `session.ended`, `runTurn` calls this with the
@@ -444,6 +446,7 @@ export function createInterceptedSSEResponse(
     userImages,
     callerUserId,
     source = 'web',
+    scheduleId,
     reconnectFactory,
     initialAssistant,
     sessionToken,
@@ -522,6 +525,7 @@ export function createInterceptedSSEResponse(
     userImages,
     callerUserId,
     source,
+    scheduleId,
     tag,
     streamStartedAt,
     state,
@@ -723,6 +727,7 @@ interface PersistPluginCtx {
   userImages?: Array<{ data: string; media_type: string }> | null
   callerUserId?: string
   source: string
+  scheduleId?: string | null
   tag: string
   streamStartedAt: number
   state: MainTurnSharedState
@@ -964,7 +969,15 @@ function createPersistMainTurnPlugin(ctx: PersistPluginCtx): TurnPlugin {
           const onNewSession = ctx.onNewSession
           queue.run(async () => {
             if (isNew) {
-              await createSession(workspaceId, newSid, '', callerUserId, source)
+              await createSession(
+                workspaceId,
+                newSid,
+                '',
+                callerUserId,
+                source,
+                null,
+                ctx.scheduleId,
+              )
             } else {
               await updateSessionActivity(newSid)
             }

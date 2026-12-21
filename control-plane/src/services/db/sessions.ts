@@ -15,12 +15,21 @@ export async function createSession(
   callerUserId?: string,
   source = 'web',
   callerWorkspaceId?: string | null,
+  scheduleId?: string | null,
 ): Promise<Session> {
   await pool.query(
-    `INSERT INTO sessions (id, workspace_id, name, caller_user_id, source, caller_workspace_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO sessions (id, workspace_id, name, caller_user_id, source, caller_workspace_id, schedule_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      ON CONFLICT (id) DO UPDATE SET last_active_at = NOW()`,
-    [sessionId, workspaceId, name, callerUserId ?? null, source, callerWorkspaceId ?? null],
+    [
+      sessionId,
+      workspaceId,
+      name,
+      callerUserId ?? null,
+      source,
+      callerWorkspaceId ?? null,
+      scheduleId ?? null,
+    ],
   )
   return (await getSession(sessionId))!
 }
@@ -44,6 +53,10 @@ interface SessionListFilter {
    * today doesn't silently hide a connector type added tomorrow.
    */
   excludeSources?: string[]
+  /** Session sources to keep. Empty/undefined means all. */
+  sources?: string[]
+  /** Only sessions started by this schedule. */
+  scheduleId?: string
   /**
    * Coarse statuses to keep — 'human' (needs you), 'agent' (running), 'idle'.
    * Empty/undefined means all. Anything not 'agent'/'human' counts as idle,
@@ -84,6 +97,16 @@ export function buildSessionListWhere(
   if (filter?.excludeSources?.length) {
     params.push(filter.excludeSources)
     where += ` AND s.source <> ALL($${params.length})`
+  }
+
+  if (filter?.sources?.length) {
+    params.push(filter.sources)
+    where += ` AND s.source = ANY($${params.length})`
+  }
+
+  if (filter?.scheduleId) {
+    params.push(filter.scheduleId)
+    where += ` AND s.schedule_id = $${params.length}`
   }
 
   if (filter?.statuses?.length) {

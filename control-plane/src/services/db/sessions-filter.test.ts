@@ -40,6 +40,18 @@ describe('buildSessionListWhere', () => {
     expect(params).toEqual(['ws-1'])
   })
 
+  it('narrows to the sessions of one schedule', () => {
+    const { where, params } = buildSessionListWhere('ws-1', {
+      sources: ['schedule'],
+      scheduleId: 'sched-1',
+      statuses: ['idle'],
+    })
+    expect(where).toContain('s.source = ANY($2)')
+    expect(where).toContain('s.schedule_id = $3')
+    expect(where).toContain('= ANY($4)')
+    expect(params).toEqual(['ws-1', ['schedule'], 'sched-1', ['idle']])
+  })
+
   it('filters starred without consuming a placeholder', () => {
     const { where, params } = buildSessionListWhere('ws-1', { starredOnly: true })
     expect(where).toContain('s.starred_at IS NOT NULL')
