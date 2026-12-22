@@ -8,7 +8,7 @@ import { textResult } from './shared'
 const FILES_PUBLIC_URL = process.env.FILES_PUBLIC_URL || ''
 
 const DEFAULT_TTL = 60
-const MAX_TTL = 3600
+const MAX_TTL = 86400
 
 export function registerExportFileUrlTool(server: McpServer, workspaceId: string) {
   server.registerTool(
@@ -22,7 +22,8 @@ export function registerExportFileUrlTool(server: McpServer, workspaceId: string
 **ttl_seconds** — how long the URL stays valid (default ${DEFAULT_TTL}s, max ${MAX_TTL}s). Ignored when \`permanent: true\`:
 - Consumer fetches once and fast (e.g. docx → Google Doc upload): ${DEFAULT_TTL}s
 - Consumer may retry a few times or process slowly: 300s
-- Long pipeline / unclear timing: up to ${MAX_TTL}s
+- Long pipeline / unclear timing: 3600s
+- A person will open the link later, or the user asked for a longer window: up to ${MAX_TTL}s (24 hours)
 Prefer the shortest TTL that works. Re-issuing a new URL is cheap.
 
 **permanent** — opt into a never-expiring URL. Only use this when the user has *explicitly* asked for a shareable link they can hand out indefinitely (e.g. "give me a permanent link to this report"). Permanent links carry real risk:

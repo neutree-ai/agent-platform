@@ -2625,6 +2625,7 @@
             "5min": "5 minutes",
             "30min": "30 minutes",
             "1hour": "1 hour",
+            "24hours": "24 hours",
             "permanent": "Never (permanent)"
           },
           "generate": "Generate link",
