@@ -344,6 +344,7 @@ const TTL_OPTIONS = [
   { value: '300', labelKey: '5min' },
   { value: '1800', labelKey: '30min' },
   { value: '3600', labelKey: '1hour' },
+  { value: '86400', labelKey: '24hours' },
   { value: PERMANENT, labelKey: 'permanent' },
 ] as const
 

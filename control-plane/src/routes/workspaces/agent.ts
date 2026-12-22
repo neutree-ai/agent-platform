@@ -672,7 +672,7 @@ export function createAgentRoutes(deps: { upgradeWebSocket: UpgradeWebSocket }) 
 
   const ExportUrlBodySchema = z.object({
     path: z.string().min(1),
-    ttl_seconds: z.number().int().min(1).max(3600).optional(),
+    ttl_seconds: z.number().int().min(1).max(86400).optional(),
     // When true, mint a never-expiring URL. ttl_seconds is ignored.
     permanent: z.boolean().optional(),
     // When true, the path is a directory: the public URL serves a zip archive.
