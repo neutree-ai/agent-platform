@@ -140,3 +140,23 @@ export function userTables(agentSettings: string): Set<string> {
   }
   return tables
 }
+
+/**
+ * The model settings a reopened session must take from the workspace.
+ *
+ * codex-acp restores the model and reasoning effort saved with a session when
+ * it reopens one, so `config.toml` alone only reaches new sessions. Settings
+ * passed in `CODEX_CONFIG` take precedence over the saved ones. Read from the
+ * assembled file so a value the user set in agent_settings is the one passed.
+ */
+export function sessionModelConfig(configToml: string): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const line of configToml.split('\n')) {
+    if (line.trim().startsWith('[')) break
+    const match = /^\s*(model|model_reasoning_effort)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')/.exec(
+      line,
+    )
+    if (match) result[match[1]] = match[2] !== undefined ? JSON.parse(`"${match[2]}"`) : match[3]
+  }
+  return result
+}
