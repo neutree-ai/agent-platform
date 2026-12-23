@@ -599,12 +599,12 @@ install_nfs_provisioner() {
   # Single-node profile: bring up the in-cluster NFS server first; the
   # provisioner pod will CrashLoopBackOff if it can't mount on first start.
   if [ "$DEPLOY_PROFILE" = "single-node" ]; then
-    log "Deploying in-cluster NFS server (nap-nfs-server) ..."
+    log "Deploying in-cluster NFS server (${APP_PREFIX}-nfs-server) ..."
     render_manifests
     kapply -f "$RENDERED_DIR/namespace.yaml"
     kapply -f "$RENDERED_DIR/nfs-server.yaml"
-    kubectl -n "${NAMESPACE}" rollout status deployment/nap-nfs-server --timeout=180s || {
-      die "nap-nfs-server not ready; check: kubectl -n ${NAMESPACE} describe deploy nap-nfs-server"
+    kubectl -n "${NAMESPACE}" rollout status deployment/${APP_PREFIX}-nfs-server --timeout=180s || {
+      die "${APP_PREFIX}-nfs-server not ready; check: kubectl -n ${NAMESPACE} describe deploy ${APP_PREFIX}-nfs-server"
     }
 
     # Resolve the svc clusterIP and feed it to NFS_SERVER. We can't use the
@@ -613,8 +613,8 @@ install_nfs_provisioner() {
     # doesn't point at coredns — the lookup fails and the mount times out
     # with EAGAIN. ClusterIP is stable for the lifetime of the svc.
     local nfs_svc_ip
-    nfs_svc_ip=$(kubectl -n "${NAMESPACE}" get svc nap-nfs-server -o jsonpath='{.spec.clusterIP}')
-    [ -n "$nfs_svc_ip" ] || die "nap-nfs-server svc has no clusterIP"
+    nfs_svc_ip=$(kubectl -n "${NAMESPACE}" get svc ${APP_PREFIX}-nfs-server -o jsonpath='{.spec.clusterIP}')
+    [ -n "$nfs_svc_ip" ] || die "${APP_PREFIX}-nfs-server svc has no clusterIP"
     export NFS_SERVER="$nfs_svc_ip"
     export NFS_PATH="/"
     log "Resolved in-cluster NFS server at ${NFS_SERVER}:${NFS_PATH}"
@@ -673,7 +673,7 @@ install_prereqs() {
   # yourself via its official Helm charts. See README "Enabling Code Sandbox".
   if [ "$SANDBOX_ENABLED" = "true" ]; then
     log "SANDBOX_ENABLED=true — assuming OpenSandbox is already installed and reachable"
-    log "  at OPENSANDBOX_URL (see README 'Enabling Code Sandbox'). Deploying nap-sandbox only."
+    log "  at OPENSANDBOX_URL (see README 'Enabling Code Sandbox'). Deploying ${APP_PREFIX}-sandbox only."
   fi
 }
 
@@ -852,8 +852,8 @@ apply_manifests() {
   # Use the fully-qualified resource name: the bare `cluster` short name is
   # ambiguous if the target cluster also has Cluster API CRDs installed
   # (clusters.cluster.x-k8s.io), in which case kubectl resolves to the wrong group.
-  kubectl -n "${NAMESPACE}" wait cluster.postgresql.cnpg.io/nap-pg --for=condition=Ready --timeout=300s || {
-    warn "PostgreSQL cluster not ready within 300s — check: kubectl -n ${NAMESPACE} describe cluster.postgresql.cnpg.io nap-pg"
+  kubectl -n "${NAMESPACE}" wait cluster.postgresql.cnpg.io/${APP_PREFIX}-pg --for=condition=Ready --timeout=300s || {
+    warn "PostgreSQL cluster not ready within 300s — check: kubectl -n ${NAMESPACE} describe cluster.postgresql.cnpg.io ${APP_PREFIX}-pg"
     warn "Continuing anyway; services will retry DB connections."
   }
 
@@ -913,12 +913,12 @@ apply_manifests() {
   # Optional deployments only exist when their toggle is on; gather actual
   # set so the rollout loops below don't warn on missing deployments.
   local sandbox_dep=""
-  [ "$SANDBOX_ENABLED" = "true" ] && sandbox_dep="nap-sandbox"
+  [ "$SANDBOX_ENABLED" = "true" ] && sandbox_dep="${APP_PREFIX}-sandbox"
   local browser_dep=""
-  [ "$BROWSER_ENABLED" = true ] && browser_dep="nap-browser"
+  [ "$BROWSER_ENABLED" = true ] && browser_dep="${APP_PREFIX}-browser"
 
   log "Waiting for deployments to be ready ..."
-  for dep in nap-cp nap-cg nap-scheduler nap-skills nap-env-runner-k8s $sandbox_dep $browser_dep afs-controller nap-office-converter; do
+  for dep in ${APP_PREFIX}-cp ${APP_PREFIX}-cg ${APP_PREFIX}-scheduler ${APP_PREFIX}-skills ${APP_PREFIX}-env-runner-k8s $sandbox_dep $browser_dep afs-controller ${APP_PREFIX}-office-converter; do
     kubectl -n "${NAMESPACE}" rollout status "deployment/$dep" --timeout=180s || {
       warn "$dep not ready within 180s"
     }
@@ -930,13 +930,13 @@ apply_manifests() {
   # on fresh installs (pods were just created). Excluded: nap-pg (operator-
   # managed via CNPG).
   log "Refreshing :latest-tag deployments to pick up new image digests ..."
-  for dep in nap-cp nap-cg nap-scheduler nap-skills nap-env-runner-k8s afs-controller $sandbox_dep $browser_dep nap-office-converter; do
+  for dep in ${APP_PREFIX}-cp ${APP_PREFIX}-cg ${APP_PREFIX}-scheduler ${APP_PREFIX}-skills ${APP_PREFIX}-env-runner-k8s afs-controller $sandbox_dep $browser_dep ${APP_PREFIX}-office-converter; do
     kubectl -n "${NAMESPACE}" rollout restart "deployment/$dep" >/dev/null 2>&1 || true
   done
   if [ "$SANDBOX_ENABLED" = "true" ]; then
     kubectl -n "${NAMESPACE}" rollout restart daemonset/sandbox-image-warmer >/dev/null 2>&1 || true
   fi
-  for dep in nap-cp nap-cg nap-scheduler nap-skills nap-env-runner-k8s afs-controller $sandbox_dep $browser_dep nap-office-converter; do
+  for dep in ${APP_PREFIX}-cp ${APP_PREFIX}-cg ${APP_PREFIX}-scheduler ${APP_PREFIX}-skills ${APP_PREFIX}-env-runner-k8s afs-controller $sandbox_dep $browser_dep ${APP_PREFIX}-office-converter; do
     kubectl -n "${NAMESPACE}" rollout status "deployment/$dep" --timeout=180s || {
       warn "$dep restart not ready within 180s"
     }
@@ -953,19 +953,19 @@ seed_admin() {
   render_manifests
 
   # Delete previous seed job if exists
-  kubectl -n "${NAMESPACE}" delete job nap-seed-admin --ignore-not-found=true
+  kubectl -n "${NAMESPACE}" delete job ${APP_PREFIX}-seed-admin --ignore-not-found=true
 
   kapply -f "$RENDERED_DIR/seed-admin-job.yaml"
 
   log "Waiting for seed job to complete ..."
-  kubectl -n "${NAMESPACE}" wait job/nap-seed-admin --for=condition=Complete --timeout=120s || {
+  kubectl -n "${NAMESPACE}" wait job/${APP_PREFIX}-seed-admin --for=condition=Complete --timeout=120s || {
     warn "Seed job did not complete within 120s."
-    log "Check logs: kubectl -n ${NAMESPACE} logs job/nap-seed-admin"
+    log "Check logs: kubectl -n ${NAMESPACE} logs job/${APP_PREFIX}-seed-admin"
     return 1
   }
 
   # Show logs
-  kubectl -n "${NAMESPACE}" logs job/nap-seed-admin
+  kubectl -n "${NAMESPACE}" logs job/${APP_PREFIX}-seed-admin
 
   log "Admin user seeded."
 }
@@ -983,18 +983,18 @@ seed_oauth_clients() {
 
   render_manifests
 
-  kubectl -n "${NAMESPACE}" delete job nap-seed-oauth-clients --ignore-not-found=true
+  kubectl -n "${NAMESPACE}" delete job ${APP_PREFIX}-seed-oauth-clients --ignore-not-found=true
 
   kapply -f "$RENDERED_DIR/seed-oauth-clients-job.yaml"
 
   log "Waiting for OAuth client seed job to complete ..."
-  kubectl -n "${NAMESPACE}" wait job/nap-seed-oauth-clients --for=condition=Complete --timeout=120s || {
+  kubectl -n "${NAMESPACE}" wait job/${APP_PREFIX}-seed-oauth-clients --for=condition=Complete --timeout=120s || {
     warn "OAuth client seed job did not complete within 120s."
-    log "Check logs: kubectl -n ${NAMESPACE} logs job/nap-seed-oauth-clients"
+    log "Check logs: kubectl -n ${NAMESPACE} logs job/${APP_PREFIX}-seed-oauth-clients"
     return 1
   }
 
-  kubectl -n "${NAMESPACE}" logs job/nap-seed-oauth-clients
+  kubectl -n "${NAMESPACE}" logs job/${APP_PREFIX}-seed-oauth-clients
   log "OAuth clients seeded."
 }
 
@@ -1003,18 +1003,18 @@ seed_mcp() {
 
   render_manifests
 
-  kubectl -n "${NAMESPACE}" delete job nap-seed-mcp --ignore-not-found=true
+  kubectl -n "${NAMESPACE}" delete job ${APP_PREFIX}-seed-mcp --ignore-not-found=true
 
   kapply -f "$RENDERED_DIR/seed-mcp-job.yaml"
 
   log "Waiting for MCP seed job to complete ..."
-  kubectl -n "${NAMESPACE}" wait job/nap-seed-mcp --for=condition=Complete --timeout=120s || {
+  kubectl -n "${NAMESPACE}" wait job/${APP_PREFIX}-seed-mcp --for=condition=Complete --timeout=120s || {
     warn "MCP seed job did not complete within 120s."
-    log "Check logs: kubectl -n ${NAMESPACE} logs job/nap-seed-mcp"
+    log "Check logs: kubectl -n ${NAMESPACE} logs job/${APP_PREFIX}-seed-mcp"
     return 1
   }
 
-  kubectl -n "${NAMESPACE}" logs job/nap-seed-mcp
+  kubectl -n "${NAMESPACE}" logs job/${APP_PREFIX}-seed-mcp
   log "MCP catalog seeded."
 }
 
