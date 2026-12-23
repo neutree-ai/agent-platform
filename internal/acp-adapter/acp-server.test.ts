@@ -52,6 +52,11 @@ function fakeBridge(opts: { cancel?: () => Promise<void> } = {}) {
         toolCallId,
         title: 'run',
       } as SessionUpdate),
+    text: (text: string) =>
+      handler?.onUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text },
+      } as SessionUpdate),
   }
 }
 
@@ -294,6 +299,23 @@ describe('agent errors', () => {
       expect(errors(await events(res))).toEqual([`upstream failed (${tag})`])
     },
   )
+
+  it('completes the text sent before the prompt failed', async () => {
+    const agent = fakeBridge()
+    const app = createApp([agent.bridge])
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+    agent.text('no available channel')
+    agent.fail(new Error('Codex turn failed.'))
+
+    const evts = await events(res)
+    const completed = evts.findIndex(
+      (e) => e.type === 'item.completed' && JSON.stringify(e).includes('no available channel'),
+    )
+    expect(completed).toBeGreaterThan(-1)
+    expect(completed).toBeLessThan(evts.findIndex((e) => e.type === 'error'))
+  })
 
   it('keeps the whole message of any other error', async () => {
     const agent = fakeBridge()

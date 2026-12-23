@@ -693,6 +693,11 @@ export function createAcpAgentApp(config: AcpAgentServerConfig) {
                   : cause
                 : workerLostMessage(err) || err.message || JSON.stringify(err)
           console.error(`[agent] Chat error session=${currentSessionId}:`, msg)
+          // Agents can report the cause as message text before failing the
+          // prompt; complete that item so it is persisted with the turn.
+          for (const evt of translator.finalize()) {
+            await sink.write('message', JSON.stringify(evt))
+          }
           await sink.write('message', JSON.stringify(translator.error(msg)))
           await sink.write('message', JSON.stringify(translator.sessionEnded('error')))
         }
