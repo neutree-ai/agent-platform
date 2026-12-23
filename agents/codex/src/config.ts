@@ -25,7 +25,12 @@ import { renderPlatformSkillFiles } from '../../../internal/agent-skills/src/pla
 import { writePlatformPrompt } from '../../../internal/platform-prompt/src/index.js'
 import { userMcpHeaders } from '../../../internal/types/mcp-forward.js'
 import { captureWorkspaceToken } from '../../../internal/types/workspace-token.js'
-import { applyModelProfile, userTables, userTopLevelKeys } from './codex-config.js'
+import {
+  applyModelProfile,
+  sessionModelConfig,
+  userTables,
+  userTopLevelKeys,
+} from './codex-config.js'
 
 export const CP_URL = process.env.CP_URL
 export const WORKSPACE_ID = process.env.WORKSPACE_ID
@@ -108,6 +113,10 @@ let _userMcpServers: Record<string, UserMcpServerConfig> = {}
 // Cached so reload-only paths (skills refresh without re-fetching workspace
 // config) can still render the platform skill with the user's display name.
 let _userDisplayName: string | undefined
+
+// Model settings from the last config load, handed to codex-acp by
+// applyProviderEnv so they also reach sessions it reopens.
+let _sessionModelConfig: Record<string, string> = {}
 
 /** Size at which the codex log database is dropped, in bytes. Kept well under
  *  the ~200 MB where upstream reports write-lock contention crashing codex
@@ -329,7 +338,9 @@ export async function loadConfig(): Promise<boolean> {
     tomlLines.push('[features]')
     tomlLines.push('memories = false')
   }
-  writeFileSync(join(codexDir, 'config.toml'), `${tomlLines.join('\n')}\n`)
+  const configToml = `${tomlLines.join('\n')}\n`
+  writeFileSync(join(codexDir, 'config.toml'), configToml)
+  _sessionModelConfig = sessionModelConfig(configToml)
 
   // Write ~/.codex/auth.json
   if (_apiKey) {
@@ -607,6 +618,8 @@ export function applyProviderEnv(rc: RuntimeConfig): void {
   delete process.env.OPENAI_BASE_URL
   // biome-ignore lint/performance/noDelete: env vars must be removed, not set to "undefined"
   delete process.env.CODEX_API_KEY
+
+  process.env.CODEX_CONFIG = JSON.stringify(_sessionModelConfig)
 
   // Codex-acp uses OPENAI_API_KEY or CODEX_API_KEY
   if (rc.api_key) {
