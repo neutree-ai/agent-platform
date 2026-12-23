@@ -41,7 +41,10 @@ REGISTRY="${REGISTRY:-ghcr.io/neutree-ai/agent-platform}"
 APP_PREFIX="${APP_PREFIX:-nap}"
 IMAGE_TAG="${IMAGE_TAG:-latest}"
 AGENT_IMAGE_TAG="${AGENT_IMAGE_TAG:-latest}"
-AGENT_IMAGE_PREFIX="${AGENT_IMAGE_PREFIX:-${REGISTRY}/${APP_PREFIX}-agent}"
+# Image names follow PLATFORM_IMAGE_PREFIX, not APP_PREFIX: an install may keep
+# its own object names while using the public nap-* images.
+PLATFORM_IMAGE_PREFIX="${PLATFORM_IMAGE_PREFIX:-${REGISTRY}/${APP_PREFIX}}"
+AGENT_IMAGE_PREFIX="${AGENT_IMAGE_PREFIX:-${PLATFORM_IMAGE_PREFIX}-agent}"
 
 # Prereq versions are pinned in install.sh — grep them so this script can't
 # drift from the versions the installer actually re-points images at.
@@ -85,7 +88,8 @@ SUPPLEMENT_IMAGES=(
   "${AGENT_IMAGE_PREFIX}-claude-code:${AGENT_IMAGE_TAG}"
   "${AGENT_IMAGE_PREFIX}-codex:${AGENT_IMAGE_TAG}"
   "${AGENT_IMAGE_PREFIX}-goose:${AGENT_IMAGE_TAG}"
-  "${REGISTRY}/${APP_PREFIX}-memory-fuse:${IMAGE_TAG}"
+  "${AGENT_IMAGE_PREFIX}-dsh:${AGENT_IMAGE_TAG}"
+  "${PLATFORM_IMAGE_PREFIX}-memory-fuse:${IMAGE_TAG}"
   "ghcr.io/cloudnative-pg/cloudnative-pg:${CNPG_VERSION}"
   "registry.k8s.io/sig-storage/nfs-subdir-external-provisioner:${NFS_PROVISIONER_VERSION}"
 )
@@ -94,7 +98,7 @@ SUPPLEMENT_IMAGES=(
 ALL_IMAGES=()
 for img in "${RENDERED_IMAGES[@]}" "${SUPPLEMENT_IMAGES[@]}"; do
   [ -n "$img" ] || continue
-  case " ${ALL_IMAGES[*]} " in
+  case " ${ALL_IMAGES[*]:-} " in
     *" $img "*) ;;                # already present
     *) ALL_IMAGES+=("$img") ;;
   esac
