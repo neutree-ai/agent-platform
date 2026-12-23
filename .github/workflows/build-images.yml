@@ -3,12 +3,16 @@ name: Build & push images
 # Builds first-party platform images and pushes them to GHCR. Auth uses the
 # workflow's GITHUB_TOKEN (packages: write) — no PAT needed.
 #
-# Explicit, per-service builds only (no auto-build on every main push, no
-# lockstep all-at-once release — services version independently):
+# Explicit builds only (no auto-build on every main push). Services can be
+# released one at a time; a platform tag releases all of them together, so an
+# install can pin one version for every image:
 #   - workflow_dispatch: `service` builds one image (e.g. nap-scheduler);
 #     empty builds all.
 #   - push of a per-service tag `<image>-v<x.y.z>` (e.g. nap-cp-v1.2.0):
 #     builds only that image and also tags it with the version.
+#   - push of a platform tag `v<x.y.z>`: builds every image from that commit
+#     and tags them all with the version, chromium-headful included (retagged
+#     from its current :latest, since it is built from an upstream repo).
 #
 # Images are multi-arch (amd64 + arm64), built on native runners — one
 # by-digest push per arch, then a merge job stitches the manifest list under
@@ -24,6 +28,7 @@ on:
   push:
     tags:
       - "nap-*-v*"
+      - "v[0-9]*"
 
 env:
   IMAGE_PREFIX: ghcr.io/neutree-ai/agent-platform
@@ -58,7 +63,7 @@ jobs:
 
       # Decide whether this leg builds.
       #   dispatch: `service` input (empty = all)
-      #   tag push: tag `<image>-v<ver>` selects one image
+      #   tag push: tag `<image>-v<ver>` selects one image, `v<ver>` all
       - name: Gate
         id: g
         run: |
@@ -70,6 +75,7 @@ jobs:
           elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             ref="${GITHUB_REF_NAME}"     # e.g. nap-cp-v1.2.0
             tagimg="${ref%-v*}"          # nap-cp
+            case "$ref" in v[0-9]*) build=true ;; esac
             if [ "$tagimg" = "$img" ]; then build=true; fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -161,6 +167,8 @@ jobs:
             ref="${GITHUB_REF_NAME}"     # e.g. nap-cp-v1.2.0
             tagimg="${ref%-v*}"          # nap-cp
             ver="v${ref##*-v}"           # v1.2.0
+            # Platform tag: every image, version is the tag itself.
+            case "$ref" in v[0-9]*) tagimg="$img"; ver="$ref" ;; esac
             if [ "$tagimg" = "$img" ]; then
               build=true
               tags="$(printf '%s\n%s' "$tags" "${IMAGE_PREFIX}/${img}:${ver}")"
@@ -205,3 +213,22 @@ jobs:
       - name: Inspect
         if: steps.g.outputs.build == 'true'
         run: docker buildx imagetools inspect "${IMAGE_PREFIX}/${{ matrix.image }}:${GITHUB_SHA::12}"
+
+  # install.sh applies IMAGE_TAG to chromium-headful too, so a platform version
+  # must exist for it as well.
+  tag-chromium:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          docker buildx imagetools create \
+            -t "${IMAGE_PREFIX}/chromium-headful:${GITHUB_REF_NAME}" \
+            "${IMAGE_PREFIX}/chromium-headful:latest"

@@ -350,7 +350,7 @@ const PANEL_STR = {
     inSingleP: <>A single k3s node — same as the full profile, just with <code>PG_INSTANCES=1</code> and an in-cluster NFS server for RWX storage (a single node has no external NFS). <strong>Connected</strong>, it pulls every image from the public registry. <strong>Air-gapped</strong>, it brings up an in-cluster registry and seeds it from the image bundle, so no external registry is needed at all. The <a href={withBase('/self-host/single-node/')}>single-node page</a> covers both paths end to end.</>,
     // Upgrade
     upPathH2: 'Upgrade',
-    upPathP1: <>Upgrading is the same command as a first install. First refresh the installer itself to the new release (<code>git pull</code> in the cloned repo — the new manifests ship with it), pin <code>IMAGE_TAG</code> to the new release tag (or keep <code>latest</code>) in your existing <code>values.env</code>, then re-run:</>,
+    upPathP1: <>Upgrading is the same command as a first install. First refresh the installer itself to the new release (<code>git checkout</code> the new release tag in the cloned repo — the new manifests ship with it), pin <code>IMAGE_TAG</code> and <code>AGENT_IMAGE_TAG</code> to the same tag (or keep <code>latest</code>) in your existing <code>values.env</code>, then re-run:</>,
     upPathP2: <><code>install.sh</code> is idempotent, so the upgrade path matches the first install. It re-renders and re-applies the manifests and refreshes the first-party deployments to pick up new image digests. SQL migrations run automatically when <code>nap-cp</code> starts.</>,
     upCallout: <><strong>Do not change secrets</strong> · Reuse the <code>values.env</code> from your first install. If a machine-internal secret (e.g. <code>JWT_SECRET</code>) changes, all issued session tokens are invalidated and the existing database can no longer be reached.</>,
     agUpgradeSummary: 'refresh the installer and the registry contents first',
@@ -496,7 +496,7 @@ const PANEL_STR = {
     inSingleP: <>单个 k3s 节点 —— 与完整 profile 相同，只是改成 <code>PG_INSTANCES=1</code> 并用集群内 NFS server 提供 RWX 存储（单节点没有外部 NFS）。<strong>联网</strong> 时所有镜像直接从公共仓库拉取。<strong>隔离网络</strong> 时它会启动集群内仓库并用镜像包填充，完全不需要外部仓库。<a href={withBase('/zh-cn/self-host/single-node/')}>单节点页面</a> 完整覆盖两条路径。</>,
     // Upgrade
     upPathH2: '升级',
-    upPathP1: <>升级与首次安装用的是同一条命令。先把安装器本身更新到新版本（在 clone 的 repo 里 <code>git pull</code> —— 新的 manifest 随之而来），在现有 <code>values.env</code> 里把 <code>IMAGE_TAG</code> 固定到新的发布 tag（或保持 <code>latest</code>），然后重新运行：</>,
+    upPathP1: <>升级与首次安装用的是同一条命令。先把安装器本身更新到新版本（在 clone 的 repo 里 <code>git checkout</code> 新的发布 tag —— 新的 manifest 随之而来），在现有 <code>values.env</code> 里把 <code>IMAGE_TAG</code> 和 <code>AGENT_IMAGE_TAG</code> 固定到同一个 tag（或保持 <code>latest</code>），然后重新运行：</>,
     upPathP2: <><code>install.sh</code> 是幂等的，所以升级路径与首次安装一致。它会重新渲染并重新 apply manifest，并刷新第一方 deployment 以拉取新的镜像 digest。<code>nap-cp</code> 启动时会自动运行 SQL 迁移。</>,
     upCallout: <><strong>不要修改密钥</strong> · 复用首次安装时的 <code>values.env</code>。如果机器内部密钥（例如 <code>JWT_SECRET</code>）发生变化，所有已签发的会话 token 都会失效，现有数据库也将无法访问。</>,
     agUpgradeSummary: '先更新安装器与仓库内容',

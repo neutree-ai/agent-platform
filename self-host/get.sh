@@ -227,7 +227,8 @@ prepare_values() {
     case "$VERSION" in
       v[0-9]*)
         set_kv IMAGE_TAG "$VERSION"
-        log "Pinned IMAGE_TAG=$VERSION"
+        set_kv AGENT_IMAGE_TAG "$VERSION"
+        log "Pinned IMAGE_TAG and AGENT_IMAGE_TAG to $VERSION"
         ;;
     esac
     return 0
@@ -256,7 +257,10 @@ prepare_values() {
 
   # A release tag pins the image tag too, for a reproducible install.
   case "$VERSION" in
-    v[0-9]*) set_kv IMAGE_TAG "$VERSION" ;;
+    v[0-9]*)
+      set_kv IMAGE_TAG "$VERSION"
+      set_kv AGENT_IMAGE_TAG "$VERSION"
+      ;;
   esac
 
   if [ "$MODE" = "k8s" ]; then
