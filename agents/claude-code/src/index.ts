@@ -130,7 +130,7 @@ function startTtyd() {
 startTtyd()
 
 function startDufs(label: string, servePath: string, port: string, restart: () => void) {
-  const child = spawn('dufs', [servePath, '-A', '--allow-symlink', '--port', port], {
+  const child = spawn('dufs', [servePath, '-A', '--external-symlinks', '--port', port], {
     stdio: 'inherit',
   })
   child.on('error', (err) => {

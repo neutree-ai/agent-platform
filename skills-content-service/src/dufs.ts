@@ -32,7 +32,7 @@ export function startDufs() {
         String(DUFS_PORT),
         '--allow-archive',
         '--allow-search',
-        '--allow-symlink',
+        '--external-symlinks',
       ],
       { stdio: 'inherit' },
     )
