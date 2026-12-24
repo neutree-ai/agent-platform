@@ -16,7 +16,7 @@ RUN npm run build
 # dufs binary — read-side file server. We launch one local instance pointed at
 # the cache dir; Node proxies version-resolved URLs to it. Same fs API surface
 # as the workspace dufs so web can share its file-browser code.
-FROM sigoden/dufs:latest AS dufs
+FROM sigoden/dufs:v0.48.0 AS dufs
 
 # Runtime stage — only prod deps + bundled dist + dufs.
 FROM node:22-bookworm-slim
