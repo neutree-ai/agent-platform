@@ -38,7 +38,7 @@ RUN npm run build \
     && cp -r /build/internal/agent-skills/platform dist/internal/agent-skills/
 
 # === Runtime stage ===
-FROM sigoden/dufs:v0.48.0 AS dufs
+FROM sigoden/dufs:latest AS dufs
 FROM tsl0922/ttyd:latest AS ttyd
 FROM node:20-slim
 
