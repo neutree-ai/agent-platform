@@ -51,7 +51,7 @@ RUN npm run build \
     && npm cache clean --force
 
 # === Runtime stage ===
-FROM sigoden/dufs:v0.48.0 AS dufs
+FROM sigoden/dufs:latest AS dufs
 FROM tsl0922/ttyd:latest AS ttyd
 FROM node:22-slim
 
