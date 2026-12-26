@@ -4,8 +4,21 @@ import { getLastMessageWithBlocks } from '../services/db/messages'
 import { pool } from '../services/db/pool'
 import { transitionSessionStatus } from '../services/db/sessions'
 import { getWorkspace } from '../services/db/workspaces'
+import { refreshReplicaRouter } from '../services/replica-router'
 import { activeStreams, createInterceptedSSEResponse, streamKey } from './sse'
 import { resolveAgentAddress } from './workspace-address'
+
+/** How long to keep trying to reach an agent before giving its turn up. */
+const RECONNECT_WINDOW_MS = 60_000
+const RECONNECT_RETRY_MS = 2_000
+/** Bounds one attempt's wait for response headers, not the stream after them. */
+const RECONNECT_TIMEOUT_MS = 10_000
+
+interface OrphanedSession {
+  id: string
+  workspace_id: string
+  replica_ordinal: number | null
+}
 
 /**
  * Recover orphaned sessions that are stuck in chat_status='agent' after a CP restart.
@@ -14,117 +27,141 @@ import { resolveAgentAddress } from './workspace-address'
  * If the agent still has the session (turn in progress or completed with buffered events),
  * the stream is intercepted and persisted as usual.
  * If the agent has no record of the session (404), the session is marked idle.
+ *
+ * Sessions are recovered concurrently, so an agent that can't be reached doesn't
+ * hold up the others.
  */
 export async function recoverOrphanedSessions() {
-  const { rows } = await pool.query<{ id: string; workspace_id: string }>(
-    "SELECT id, workspace_id FROM sessions WHERE status = 'active' AND chat_status = 'agent'",
+  const { rows } = await pool.query<OrphanedSession>(
+    "SELECT id, workspace_id, replica_ordinal FROM sessions WHERE status = 'active' AND chat_status = 'agent'",
   )
 
   if (rows.length === 0) return
 
   console.log(`[Recovery] Found ${rows.length} orphaned agent session(s), attempting reconnect`)
 
-  for (const { id: sessionId, workspace_id: workspaceId } of rows) {
-    // Skip if there's already an active stream (shouldn't happen at startup)
-    if (activeStreams.has(streamKey(workspaceId, sessionId))) {
-      continue
-    }
+  // An agent's address depends on its workspace's runtime shape, which lives in
+  // the router's memory and is empty until the first refresh.
+  await refreshReplicaRouter().catch((e) =>
+    console.error('[Recovery] replica router refresh failed:', e),
+  )
 
-    try {
-      const workspace = await getWorkspace(workspaceId)
-      if (!workspace || workspace.status !== 'running') {
-        await transitionSessionStatus(sessionId, 'idle')
-        console.log(
-          `[Recovery] workspace=${workspaceId} session=${sessionId} → idle (workspace not running)`,
-        )
-        continue
-      }
+  await Promise.all(rows.map(recoverSession))
+}
 
-      const address = resolveAgentAddress(workspaceId, { sessionId })
-      // The timeout applies to the *connection*, not the subsequent SSE
-      // stream. `fetch`'s signal stays attached to the response body, so
-      // if we passed `AbortSignal.timeout(10_000)` directly the body
-      // would be aborted 10s into the stream — which is exactly what a
-      // reconnect is *not* supposed to do. Clear the timer once we've
-      // received headers so the body can stream indefinitely.
-      const connectCtrl = new AbortController()
-      const connectTimer = setTimeout(
-        () => connectCtrl.abort(new Error('reconnect connection timeout')),
-        10_000,
-      )
-      let response: Response
-      try {
-        response = await fetch(`${address}/sessions/${sessionId}/reconnect`, {
-          method: 'POST',
-          signal: connectCtrl.signal,
-        })
-      } finally {
-        clearTimeout(connectTimer)
-      }
+async function recoverSession({
+  id: sessionId,
+  workspace_id: workspaceId,
+  replica_ordinal: replicaId,
+}: OrphanedSession): Promise<void> {
+  // Skip if there's already an active stream (shouldn't happen at startup)
+  if (activeStreams.has(streamKey(workspaceId, sessionId))) return
 
-      if (!response.ok || !response.headers.get('Content-Type')?.includes('text/event-stream')) {
-        // Agent has no record of this turn — it finished before CP came back.
-        // If the user had queued a follow-up, dispatch it as a fresh turn
-        // now; otherwise the session settles to idle.
-        const drained = await drainPendingMessage(workspaceId, sessionId)
-        if (drained) {
-          console.log(
-            `[Recovery] workspace=${workspaceId} session=${sessionId} → drained pending message into a new turn`,
-          )
-          continue
-        }
-        await transitionSessionStatus(sessionId, 'idle')
-        console.log(
-          `[Recovery] workspace=${workspaceId} session=${sessionId} → idle (agent returned ${response.status})`,
-        )
-        continue
-      }
-
-      // If the last message in the session is an in-progress assistant
-      // message (the row persisted before CP died), seed the persist
-      // plugin so replayed events append to it instead of creating a
-      // duplicate. If the last message is the user's prompt (CP died
-      // before the assistant row was inserted), leave initialAssistant
-      // undefined — the plugin will addMessage on its first persist.
-      let initialAssistant: { id: string; content: string; blocks: any[] } | undefined
-      try {
-        const last = await getLastMessageWithBlocks(sessionId)
-        if (last && last.role === 'assistant') {
-          initialAssistant = {
-            id: last.id,
-            content: last.content ?? '',
-            blocks: last.blocks,
-          }
-          console.log(
-            `[Recovery] workspace=${workspaceId} session=${sessionId} resuming assistant message=${last.id} blocks=${initialAssistant.blocks.length}`,
-          )
-        }
-      } catch (e) {
-        console.warn(
-          `[Recovery] workspace=${workspaceId} session=${sessionId} failed to load existing assistant message:`,
-          e,
-        )
-      }
-
-      // Agent has buffered events — intercept the SSE stream to persist them
-      console.log(
-        `[Recovery] workspace=${workspaceId} session=${sessionId} reconnecting to agent stream`,
-      )
-      // The turn is this replica's now: take its claim over from the one
-      // that was running it.
-      const claim = await adoptSessionTurn(sessionId)
-      createInterceptedSSEResponse(response, {
-        workspaceId,
-        userMessageText: null,
-        existingSessionId: sessionId,
-        source: 'recovery',
-        initialAssistant,
-        onSessionSettled: () => claim.release(),
-        turnHooks: chatTurnHooks(workspaceId),
-      })
-    } catch (e: any) {
-      console.error(`[Recovery] workspace=${workspaceId} session=${sessionId} error:`, e.message)
+  const tag = `workspace=${workspaceId} session=${sessionId}`
+  let claim: Awaited<ReturnType<typeof adoptSessionTurn>> | undefined
+  try {
+    const workspace = await getWorkspace(workspaceId)
+    if (!workspace || workspace.status !== 'running') {
       await transitionSessionStatus(sessionId, 'idle')
+      console.log(`[Recovery] ${tag} → idle (workspace not running)`)
+      return
     }
+
+    // The turn is this replica's now: take its claim over from the one that was
+    // running it, before connecting, so no new turn starts in the session while
+    // the agent is still being reached.
+    claim = await adoptSessionTurn(sessionId)
+    const response = await reconnectToAgent(workspaceId, sessionId, replicaId)
+
+    if (!response.ok || !response.headers.get('Content-Type')?.includes('text/event-stream')) {
+      // Agent has no record of this turn — it finished before CP came back.
+      // Free the session, then dispatch the follow-up the user queued, if any.
+      await transitionSessionStatus(sessionId, 'idle')
+      await claim.release()
+      const drained = await drainPendingMessage(workspaceId, sessionId)
+      console.log(
+        drained
+          ? `[Recovery] ${tag} → drained pending message into a new turn`
+          : `[Recovery] ${tag} → idle (agent returned ${response.status})`,
+      )
+      return
+    }
+
+    // If the last message in the session is an in-progress assistant
+    // message (the row persisted before CP died), seed the persist
+    // plugin so replayed events append to it instead of creating a
+    // duplicate. If the last message is the user's prompt (CP died
+    // before the assistant row was inserted), leave initialAssistant
+    // undefined — the plugin will addMessage on its first persist.
+    let initialAssistant: { id: string; content: string; blocks: any[] } | undefined
+    try {
+      const last = await getLastMessageWithBlocks(sessionId)
+      if (last && last.role === 'assistant') {
+        initialAssistant = {
+          id: last.id,
+          content: last.content ?? '',
+          blocks: last.blocks,
+        }
+        console.log(
+          `[Recovery] ${tag} resuming assistant message=${last.id} blocks=${initialAssistant.blocks.length}`,
+        )
+      }
+    } catch (e) {
+      console.warn(`[Recovery] ${tag} failed to load existing assistant message:`, e)
+    }
+
+    // Agent has buffered events — intercept the SSE stream to persist them
+    console.log(`[Recovery] ${tag} reconnecting to agent stream`)
+    const held = claim
+    createInterceptedSSEResponse(response, {
+      workspaceId,
+      userMessageText: null,
+      existingSessionId: sessionId,
+      source: 'recovery',
+      initialAssistant,
+      onSessionSettled: () => held.release(),
+      turnHooks: chatTurnHooks(workspaceId),
+    })
+  } catch (e: any) {
+    console.error(`[Recovery] ${tag} error:`, e.message)
+    await transitionSessionStatus(sessionId, 'idle').catch((err) =>
+      console.error(`[Recovery] ${tag} failed to mark idle:`, err),
+    )
+    await claim?.release()
+  }
+}
+
+/**
+ * Attach to the agent's buffered stream, retrying while the agent can't be
+ * reached: a remote environment's tunnel takes a moment to come back after a
+ * cp restart. The address is resolved anew each time, to pick that up. Only the
+ * replica the session is bound to holds its turn, so no other one is tried.
+ */
+async function reconnectToAgent(
+  workspaceId: string,
+  sessionId: string,
+  replicaId: number | null,
+): Promise<Response> {
+  const deadline = Date.now() + RECONNECT_WINDOW_MS
+  for (;;) {
+    // Aborting the signal would also cut the response body, so the timer is
+    // cleared once headers are in and the stream can then run indefinitely.
+    const connectCtrl = new AbortController()
+    const connectTimer = setTimeout(
+      () => connectCtrl.abort(new Error('reconnect connection timeout')),
+      RECONNECT_TIMEOUT_MS,
+    )
+    try {
+      const address = resolveAgentAddress(workspaceId, { sessionId, replicaId })
+      return await fetch(`${address}/sessions/${encodeURIComponent(sessionId)}/reconnect`, {
+        method: 'POST',
+        signal: connectCtrl.signal,
+      })
+    } catch (e) {
+      if (Date.now() + RECONNECT_RETRY_MS >= deadline) throw e
+    } finally {
+      clearTimeout(connectTimer)
+    }
+    await new Promise((resolve) => setTimeout(resolve, RECONNECT_RETRY_MS))
   }
 }
