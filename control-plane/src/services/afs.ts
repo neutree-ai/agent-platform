@@ -151,6 +151,24 @@ export async function mountAtWorkspace(
   })
 }
 
+/**
+ * Have the directory mounted at `name`: like {@link mountAtWorkspace}, but fine
+ * when afs-fuse already has the mountpoint. An error from a remote environment
+ * comes back as its message only, which starts with the gRPC code and name.
+ */
+export async function ensureMountedAtWorkspace(
+  ...args: Parameters<typeof mountAtWorkspace>
+): Promise<void> {
+  try {
+    await mountAtWorkspace(...args)
+  } catch (e) {
+    const { code, message } = e as Partial<grpc.ServiceError>
+    if (code === grpc.status.ALREADY_EXISTS) return
+    if (message?.startsWith(`${grpc.status.ALREADY_EXISTS} ALREADY_EXISTS`)) return
+    throw e
+  }
+}
+
 export async function unmountAtWorkspace(
   env: AfsEnv,
   workspaceId: string,
