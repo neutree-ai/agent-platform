@@ -9,6 +9,7 @@ vi.mock('../../services/afs', () => ({
   afsEnvForWorkspace: vi.fn(),
   createDir: vi.fn(),
   ensureDefaultFs: vi.fn(),
+  ensureMountedAtWorkspace: vi.fn(),
   mountAtWorkspace: vi.fn(),
   revokeDir: vi.fn(),
   unmountAtWorkspace: vi.fn(),
@@ -43,6 +44,7 @@ import { canAccessWorkspace } from '../../lib/workspace-access'
 import {
   afsEnvForWorkspace,
   createDir,
+  ensureMountedAtWorkspace,
   mountAtWorkspace,
   unmountAtWorkspace,
 } from '../../services/afs'
@@ -131,7 +133,7 @@ describe('POST /:id/afs/shares', () => {
     expect(unmountAtWorkspace).not.toHaveBeenCalled()
   })
 
-  it('returns a complete share as it is', async () => {
+  it('only makes sure a complete share is mounted', async () => {
     vi.mocked(getAfsShareByName).mockResolvedValue(share as never)
     vi.mocked(getAfsShareMember).mockResolvedValue({
       share_id: 'share1',
@@ -143,8 +145,22 @@ describe('POST /:id/afs/shares', () => {
 
     expect(res.status).toBe(201)
     expect(createAfsShare).not.toHaveBeenCalled()
+    expect(ensureMountedAtWorkspace).toHaveBeenCalledWith(env, 'ws1', 'dir1', 'ak1', 'team', false)
+    expect(unmountAtWorkspace).not.toHaveBeenCalled()
     expect(mountAtWorkspace).not.toHaveBeenCalled()
     expect(addAfsShareMember).not.toHaveBeenCalled()
+  })
+
+  it('fails when a complete share turns out not to be mounted and cannot be', async () => {
+    vi.mocked(getAfsShareByName).mockResolvedValue(share as never)
+    vi.mocked(getAfsShareMember).mockResolvedValue({
+      share_id: 'share1',
+      workspace_id: 'ws1',
+      permission: 'read_write',
+    } as never)
+    vi.mocked(ensureMountedAtWorkspace).mockRejectedValue(new Error('14 UNAVAILABLE'))
+
+    expect((await create('team')).status).toBe(502)
   })
 
   it('makes an owner that is only a read-only member a read-write one', async () => {

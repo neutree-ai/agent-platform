@@ -17,6 +17,7 @@ import {
   afsEnvForWorkspace,
   createDir,
   ensureDefaultFs,
+  ensureMountedAtWorkspace,
   mountAtWorkspace,
   revokeDir,
   unmountAtWorkspace,
@@ -114,7 +115,8 @@ const nameTaken = (name: string) =>
 
 /**
  * The owner's folder by that name, created when it has none. Idempotent on
- * the name. Afterwards the owner is a read-write member of it.
+ * the name. Afterwards the owner is a read-write member of it and, with
+ * `mountNow`, has it mounted.
  */
 export async function ensureShare(
   ownerWorkspaceId: string,
@@ -128,6 +130,18 @@ export async function ensureShare(
   // once the owner is a read-write member; until then a retry picks up where
   // it stopped.
   if (share && (await getAfsShareMember(share.id, ownerWorkspaceId))?.permission === 'read_write') {
+    // The membership says the folder should be mounted, not that it is: a pod
+    // can be without it, say when its sidecar couldn't get the list at startup.
+    if (mountNow) {
+      await ensureMountedAtWorkspace(
+        await afsEnvForWorkspace(ownerWorkspaceId),
+        ownerWorkspaceId,
+        share.afs_dir_id,
+        share.access_key,
+        name,
+        false,
+      )
+    }
     return share
   }
 
