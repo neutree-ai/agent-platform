@@ -20,7 +20,7 @@ import {
 } from '../../../internal/platform-prompt/src/index.js'
 import { userMcpHeaders } from '../../../internal/types/mcp-forward.js'
 import { captureWorkspaceToken } from '../../../internal/types/workspace-token.js'
-import { type McpServerSpec, writeCordisConfig } from './cordis.js'
+import { type McpServerSpec, modelContextWindow, writeCordisConfig } from './cordis.js'
 
 export const CP_URL = process.env.CP_URL
 export const WORKSPACE_ID = process.env.WORKSPACE_ID
@@ -401,6 +401,7 @@ export function buildLaunchSpec(sessionId: string): DshLaunchSpec {
       api: providerApi(rc.provider_type),
       baseUrl: rc.base_url ?? '',
       model: rc.model,
+      contextWindow: modelContextWindow(rc.model),
       apiKeyEnv: PROVIDER_KEY_ENV,
     },
     mcpServers: buildMcpServers(),

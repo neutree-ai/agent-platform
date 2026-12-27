@@ -85,6 +85,36 @@ describe('DshEventTranslator', () => {
     expect(turn.cacheReadTokens).toBeGreaterThan(0)
   })
 
+  it('counts a compaction request without moving the context gauge', () => {
+    const turn = createTurnAccumulator()
+    const translator = new DshEventTranslator(turn)
+    translator.translate({
+      type: 'assistant/message',
+      seq: 1,
+      time: 0,
+      data: { usage: { inputTokens: 1000, outputTokens: 10, cacheReadTokens: 900 } },
+    })
+    const updates = translator.translate({
+      type: 'compaction/summary',
+      seq: 2,
+      time: 0,
+      data: {
+        usage: { inputTokens: 1200, outputTokens: 300, cacheReadTokens: 1000, reasoningTokens: 50 },
+      },
+    })
+    expect(updates).toEqual([])
+    expect(turn).toMatchObject({
+      inputTokens: 2200,
+      outputTokens: 310,
+      cacheReadTokens: 1900,
+      reasoningTokens: 50,
+      lastInputTokens: 1000,
+    })
+    // A summary whose provider reported no usage adds nothing.
+    translator.translate({ type: 'compaction/summary', seq: 3, time: 0, data: {} })
+    expect(turn.inputTokens).toBe(2200)
+  })
+
   it('reports the turn outcome and the context gauge', () => {
     const { turn, updates } = translateAll()
     expect(turn.end?.kind).toBe('completed')
