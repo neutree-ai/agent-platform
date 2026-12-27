@@ -59,6 +59,21 @@ function mapping(indent: string, entries: Record<string, string> | undefined): s
 }
 
 /**
+ * The context window to declare for a model, or undefined to use the default.
+ *
+ * It decides when history is compacted. The default suits models with smaller
+ * windows, but on a session with many tools the system prompt and tool
+ * definitions alone take most of it, leaving so little room that history is
+ * compacted again every few steps. DeepSeek's hosted models accept 1M tokens;
+ * 400K gives those sessions room without letting history grow to the full
+ * window. Matched by exact family because older DeepSeek models, often
+ * self-hosted, have much smaller windows.
+ */
+export function modelContextWindow(model: string): number | undefined {
+  return /(^|\/)deepseek-(flash|v4-flash|v4-pro)(\[1m\])?$/i.test(model) ? 400_000 : undefined
+}
+
+/**
  * dsh resolves a plugin's config at load, and the runtime serves one session,
  * so a per-session file is a per-session composition.
  */

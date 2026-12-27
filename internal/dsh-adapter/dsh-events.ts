@@ -93,6 +93,13 @@ export class DshEventTranslator {
         this.accumulate(event.data?.usage as DshUsage | undefined)
         return this.usageUpdate()
 
+      // Summarizing history is a model request of its own, reported only here.
+      // It counts toward the turn's totals but says nothing about how full the
+      // conversation's context is, so the gauge stays where it was.
+      case 'compaction/summary':
+        this.addTotals(event.data?.usage as DshUsage | undefined)
+        return []
+
       case 'request/context': {
         const window = num(event.data?.contextWindow)
         if (window > 0) this.turn.contextWindow = window
@@ -179,13 +186,17 @@ export class DshEventTranslator {
    * last would undercount exactly the way goose's `PromptResponse.usage` does.
    */
   private accumulate(usage: DshUsage | undefined): void {
+    this.addTotals(usage)
+    const input = num(usage?.inputTokens)
+    if (input > 0) this.turn.lastInputTokens = input
+  }
+
+  private addTotals(usage: DshUsage | undefined): void {
     if (usage === undefined) return
-    const input = num(usage.inputTokens)
-    this.turn.inputTokens += input
+    this.turn.inputTokens += num(usage.inputTokens)
     this.turn.outputTokens += num(usage.outputTokens)
     this.turn.cacheReadTokens += num(usage.cacheReadTokens)
     this.turn.reasoningTokens += num(usage.reasoningTokens)
-    if (input > 0) this.turn.lastInputTokens = input
   }
 
   /** The context gauge half of the stats — token totals ride the prompt result. */
