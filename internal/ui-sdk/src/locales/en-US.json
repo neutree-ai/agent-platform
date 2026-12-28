@@ -228,6 +228,8 @@
         "turns_other": "{{count}} turns",
         "context": "Context {{used}} / {{total}}",
         "contextWarning": "consider /compact or starting a new session",
+        "contextCostly": "Context {{used}}, costs rising",
+        "contextCostlyHint": "Costs climb steeply past {{threshold}}k: every model call re-reads the whole context, and a cache miss pays full price for all of it. Consider /compact or starting a new session.",
         "turnWarning": "High turn count - consider starting a new session or compacting"
       },
       "waitingOnAgents_one": "Waiting on {{count}} agent call. The agent picks up on its own when it returns — you can keep typing.",
