@@ -228,6 +228,8 @@
         "turns_other": "{{count}} 轮",
         "context": "上下文 {{used}} / {{total}}",
         "contextWarning": "建议执行 /compact 或开启新会话",
+        "contextCostly": "上下文 {{used}}，成本升高",
+        "contextCostlyHint": "上下文超过 {{threshold}}k 后，成本会大幅上升：每次模型调用都要重新读取全部上下文，缓存失效时还要按全价重付。建议执行 /compact 或开启新会话。",
         "turnWarning": "轮次较高，建议开启新会话或压缩会话"
       },
       "waitingOnAgents_other": "在等 {{count}} 个子 Agent 返回，结果回来后会自动继续。这期间可以照常发消息。"
