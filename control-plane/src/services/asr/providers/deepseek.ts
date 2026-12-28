@@ -12,6 +12,9 @@ const MAX_SECONDS = 120
 // An account may have 50 requests in progress; one long recording should not
 // take them all.
 const CONCURRENCY = 4
+// Waits before trying a piece again, so that one busy response does not lose
+// the whole recording.
+const RETRY_DELAYS_MS = [1_000, 2_000, 4_000]
 
 const configSchema = z.object({
   api_key: z.string().min(1),
@@ -25,10 +28,13 @@ interface AsrResponse {
   duration_ms: number
 }
 
+/** A response that would be the same if the piece were sent again. */
+class RefusedError extends Error {}
+
 function create(config: Config): AsrProvider {
   const url = `${config.base_url.replace(/\/+$/, '')}/tools/asr`
 
-  const transcribePiece = async (wav: Buffer): Promise<AsrResponse> => {
+  const send = async (wav: Buffer): Promise<AsrResponse> => {
     const form = new FormData()
     form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'audio.wav')
     const res = await fetch(url, {
@@ -37,11 +43,22 @@ function create(config: Config): AsrProvider {
       body: form,
     })
     if (!res.ok) {
-      throw new Error(
-        `deepseek transcribe failed: ${res.status} ${await res.text().catch(() => '')}`,
-      )
+      const message = `deepseek transcribe failed: ${res.status} ${await res.text().catch(() => '')}`
+      throw res.status === 429 || res.status >= 500 ? new Error(message) : new RefusedError(message)
     }
     return (await res.json()) as AsrResponse
+  }
+
+  const transcribePiece = async (wav: Buffer): Promise<AsrResponse> => {
+    for (const delay of RETRY_DELAYS_MS) {
+      try {
+        return await send(wav)
+      } catch (e) {
+        if (e instanceof RefusedError) throw e
+        await new Promise((resolve) => setTimeout(resolve, delay))
+      }
+    }
+    return send(wav)
   }
 
   return {
