@@ -41,6 +41,9 @@ function serve(reply: (n: number) => Response) {
   return { sent, fetchMock }
 }
 
+/** Runs timers at once, so retries do not wait. */
+const skipWaits = () => vi.stubGlobal('setTimeout', (fn: () => void) => setImmediate(fn))
+
 const provider = (config = {}) =>
   deepseek.create(deepseek.configSchema.parse({ api_key: 'key', ...config }))
 const seconds = (wav: Buffer) => wav.readUInt32LE(40) / (RATE * 2)
@@ -79,10 +82,35 @@ describe('deepseek asr', () => {
     expect(sent.reduce((sum, wav) => sum + seconds(wav), 0)).toBeCloseTo(250)
   })
 
-  it('fails with the status when refused', async () => {
-    serve(() => new Response('busy', { status: 503 }))
+  it('sends only the failed piece again when the service is busy or unreachable', async () => {
+    skipWaits()
+    const { sent, fetchMock } = serve((n) => {
+      if (n === 0) return new Response('busy', { status: 503 })
+      if (n === 2) throw new TypeError('fetch failed')
+      return Response.json({ text: 'ok', duration_ms: 1000 })
+    })
+    const result = await provider().transcribe({ audio: piped(130, [110, 111]) })
+
+    expect(result).toEqual({ text: 'ok\nok', duration_ms: 2000 })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(sent[2].equals(sent[0])).toBe(true)
+    expect(sent[3].equals(sent[0])).toBe(true)
+  })
+
+  it('gives up with the status when the service stays busy', async () => {
+    skipWaits()
+    const { fetchMock } = serve(() => new Response('busy', { status: 503 }))
     await expect(provider().transcribe({ audio: piped(1) })).rejects.toThrow(
       'deepseek transcribe failed: 503 busy',
     )
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('fails at once when refused', async () => {
+    const { fetchMock } = serve(() => new Response('bad key', { status: 401 }))
+    await expect(provider().transcribe({ audio: piped(1) })).rejects.toThrow(
+      'deepseek transcribe failed: 401 bad key',
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
