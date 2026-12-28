@@ -1,25 +1,34 @@
 import { spawn } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /**
  * Decode any audio container (webm/opus, amr, mp3, m4a, ...) into a uniform
  * wav 16k mono buffer. All ASR providers accept this; clients don't need to
  * know what the active provider expects.
+ *
+ * The input goes through a file, as ffmpeg has to seek in it: an mp4/m4a may
+ * have its index at the end, and cannot be decoded from a pipe.
  */
 export async function transcodeToWav16kMono(input: Buffer): Promise<Buffer> {
+  const dir = await mkdtemp(join(tmpdir(), 'asr-'))
+  try {
+    const file = join(dir, 'audio')
+    await writeFile(file, input)
+    return await decode(file)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+function decode(file: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const ff = spawn('ffmpeg', [
-      '-loglevel',
-      'error',
-      '-i',
-      'pipe:0',
-      '-ar',
-      '16000',
-      '-ac',
-      '1',
-      '-f',
-      'wav',
-      'pipe:1',
-    ])
+    const ff = spawn(
+      'ffmpeg',
+      ['-loglevel', 'error', '-i', file, '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1'],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    )
 
     const out: Buffer[] = []
     const err: Buffer[] = []
@@ -33,8 +42,5 @@ export async function transcodeToWav16kMono(input: Buffer): Promise<Buffer> {
       }
       resolve(Buffer.concat(out))
     })
-
-    ff.stdin.on('error', reject)
-    ff.stdin.end(input)
   })
 }
