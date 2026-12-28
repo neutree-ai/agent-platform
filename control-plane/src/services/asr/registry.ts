@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import deepseek from './providers/deepseek'
 import funasr from './providers/funasr'
 import openai from './providers/openai'
 import type { AsrProvider } from './types'
@@ -17,4 +18,5 @@ export interface AsrProviderModule<C = unknown> {
 export const REGISTRY: Record<string, AsrProviderModule> = {
   [openai.name]: openai,
   [funasr.name]: funasr,
+  [deepseek.name]: deepseek,
 }
