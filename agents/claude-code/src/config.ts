@@ -437,4 +437,16 @@ export function applyProviderEnv(rc: RuntimeConfig): void {
 
   // Suppress telemetry / update-check traffic in isolated workspace pods.
   process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
+
+  // Claude Code adds system messages in the middle of a conversation. Gateways that
+  // translate to the OpenAI format may merge them into the first system message, which
+  // changes the start of the prompt and misses the whole prompt cache. For models other
+  // than Claude, have Claude Code put them in user messages instead. The variable is
+  // undocumented: check that it still works when upgrading the SDK.
+  if (rc.model && !/claude|opus|sonnet|haiku|fable/i.test(rc.model)) {
+    process.env.CLAUDE_CODE_MODEL_CAPABILITIES = '*=-mid_conv_system'
+  } else {
+    // biome-ignore lint/performance/noDelete: env vars must be removed, not set to "undefined"
+    delete process.env.CLAUDE_CODE_MODEL_CAPABILITIES
+  }
 }
