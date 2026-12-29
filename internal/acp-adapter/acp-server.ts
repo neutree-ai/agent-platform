@@ -73,6 +73,16 @@ function workerLostMessage(err: { message?: unknown; data?: { restartable?: unkn
 }
 
 /**
+ * The cause an ACP error carries in `data`, whose `message` may only be the
+ * generic JSON-RPC text ("Invalid request"). Agents send it as
+ * `data.message` or as `data` itself.
+ */
+function errorCause(data: unknown): string | undefined {
+  const cause = typeof data === 'string' ? data : (data as { message?: unknown } | null)?.message
+  return typeof cause === 'string' && cause ? cause : undefined
+}
+
+/**
  * A short tag for codex-acp's `data.codexErrorInfo`, which is either a plain
  * code (`"usageLimitExceeded"`) or a single-key object whose value may carry
  * the HTTP status (`{ responseStreamDisconnected: { httpStatusCode: 502 } }`).
@@ -497,7 +507,7 @@ export function createAcpAgentApp(config: AcpAgentServerConfig) {
             // workspace's agent type back, instead of seeing an opaque error.
             newBridge.destroy()
             console.error(`[agent] loadSession failed session=${sessionId}:`, err)
-            const detail = err?.data?.message || err?.message || String(err)
+            const detail = errorCause(err?.data) || err?.message || String(err)
             throw new Error(
               `Cannot continue this session: its session record was not found. ` +
                 `It was most likely created under a different agent type, and sessions ` +
@@ -678,11 +688,11 @@ export function createAcpAgentApp(config: AcpAgentServerConfig) {
           // ACP agents (Codex/Claude) surface upstream errors as JSON-RPC
           // -32603 with a generic "Internal error" message; the actionable
           // cause (e.g. OpenAI content-policy reason, rate-limit detail) sits
-          // in err.data.message. Prefer that, append a short code tag if we
+          // in err.data. Prefer that, append a short code tag if we
           // have one (e.g. "cyber_policy"), otherwise fall back.
           // ACP authRequired (-32000) arrives bare, without the provider's
           // response, so name the likely fix instead of echoing it.
-          const cause = err.data?.message
+          const cause = errorCause(err.data)
           const tag = codexErrorTag(err.data?.codexErrorInfo) ?? err.data?.error_code
           const msg =
             err.code === ACP_AUTH_REQUIRED
