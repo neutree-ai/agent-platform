@@ -300,6 +300,22 @@ describe('agent errors', () => {
     },
   )
 
+  it('reports a cause given as the error data itself', async () => {
+    const agent = fakeBridge()
+    const app = createApp([agent.bridge])
+
+    const res = await chat(app)
+    await vi.waitFor(() => expect(agent.promptStarted()).toBe(true))
+    agent.fail(
+      Object.assign(new Error('Invalid request'), {
+        code: -32600,
+        data: 'The current model does not support image input',
+      }),
+    )
+
+    expect(errors(await events(res))).toEqual(['The current model does not support image input'])
+  })
+
   it('completes the text sent before the prompt failed', async () => {
     const agent = fakeBridge()
     const app = createApp([agent.bridge])
