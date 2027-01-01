@@ -52,6 +52,12 @@ spec:
               value: "${SANDBOX_DOMAIN}"
             - name: OPENSANDBOX_URL
               value: "${OPENSANDBOX_URL}"
+            - name: OPEN_SANDBOX_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ${APP_PREFIX}-opensandbox-api-key
+                  key: api-key
+                  optional: true
           resources:
             requests:
               memory: "128Mi"

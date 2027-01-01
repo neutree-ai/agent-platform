@@ -51,6 +51,17 @@ helm install opensandbox ./opensandbox \
 
 把 OpenSandbox 装在 `nap` namespace 里，平台默认的 `OPENSANDBOX_URL` 才能解析。如果你把 OpenSandbox 装到独立 namespace，需显式设置 `OPENSANDBOX_URL`（例如 `http://opensandbox-server.opensandbox-system.svc:80`）。完整参考（包括挂载平台的 sandbox pod 模板）见 [self-host README 的 "Enabling Code Sandbox"](https://github.com/neutree-ai/agent-platform/blob/main/self-host/README.md)。
 
+### 可选：OpenSandbox API Key 鉴权
+
+如果 OpenSandbox 配置了 `server.api_key`，请在 NAP 的 namespace 中创建包含相同密钥的 Kubernetes Secret。以默认 namespace 和应用前缀（`nap`）为例，使用保存完整密钥的文件（末尾不要有换行符）：
+
+```bash
+kubectl -n nap create secret generic nap-opensandbox-api-key \
+  --from-file=api-key=/path/to/opensandbox-api-key
+```
+
+分别将 namespace 和 Secret 名称中的 `nap` 替换为实际的 `NAMESPACE` 和 `APP_PREFIX`。安装器将该 Secret 引用为 `OPEN_SANDBOX_API_KEY`，由 OpenSandbox SDK 自动读取，不会创建或覆盖 Secret。如果没有配置 Secret 或对应的 key，现有未启用鉴权的部署不受影响。建议在共享或生产环境中为 OpenSandbox 启用 API Key 鉴权。安装后创建或轮换 Secret 时，需重启 sandbox-service Deployment 以加载新值（`kubectl -n nap rollout restart deployment/nap-sandbox`）。
+
 ## OAuth client 自动注册
 
 两个服务都通过平台 OAuth 流程登录，使用固定的 `client_id`（`sandbox-service` / `browser-service`）—— 它们是 PKCE public client，没有 `client_secret`。这些 client 必须存在于控制面的 `oauth_clients` 表中，否则登录时 `GET /api/oauth/authorize` 会返回 `400 invalid_client`。

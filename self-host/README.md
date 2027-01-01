@@ -188,6 +188,17 @@ charts, then point NAP at it.
    at `OPENSANDBOX_URL`) and registers the sandbox OAuth client. NAP does not
    touch OpenSandbox itself.
 
+### Optional: OpenSandbox API key authentication
+
+If OpenSandbox is configured with `server.api_key`, create a Kubernetes Secret in NAP's namespace containing the same key. For the default namespace and app prefix (`nap`), use a file containing the exact key (without a trailing newline):
+
+```bash
+kubectl -n nap create secret generic nap-opensandbox-api-key \
+  --from-file=api-key=/path/to/opensandbox-api-key
+```
+
+Replace `nap` in the namespace and the Secret name with your configured `NAMESPACE` and `APP_PREFIX`, respectively. The installer references this Secret as `OPEN_SANDBOX_API_KEY`, which the OpenSandbox SDK consumes automatically. It does not create or overwrite the Secret. If the Secret or key is absent, existing unauthenticated deployments continue to work. Configure API key authentication on OpenSandbox for shared or production deployments. If you create or rotate the Secret after installation, restart the sandbox-service Deployment to load the new value (`kubectl -n nap rollout restart deployment/nap-sandbox`).
+
 ## Installer modes
 
 ```bash
