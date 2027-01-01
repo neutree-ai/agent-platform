@@ -62,6 +62,23 @@ kubectl -n nap create secret generic nap-opensandbox-api-key \
 
 Replace `nap` in the namespace and the Secret name with your configured `NAMESPACE` and `APP_PREFIX`, respectively. The installer references this Secret as `OPEN_SANDBOX_API_KEY`, which the OpenSandbox SDK consumes automatically. It does not create or overwrite the Secret. If the Secret or key is absent, existing unauthenticated deployments continue to work. Configure API key authentication on OpenSandbox for shared or production deployments. If you create or rotate the Secret after installation, restart the sandbox-service Deployment to load the new value (`kubectl -n nap rollout restart deployment/nap-sandbox`).
 
+On the OpenSandbox side, the server can read its key from the same Secret instead of a plaintext `server.api_key`. In your OpenSandbox Helm values, replace the `OPENSANDBOX_INSECURE_SERVER` entry with:
+
+```yaml
+opensandbox-server:
+  server:
+    env:
+      - name: OPENSANDBOX_SERVER_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: nap-opensandbox-api-key
+            key: api-key
+```
+
+`OPENSANDBOX_SERVER_API_KEY` takes precedence over `server.api_key` in `configToml`. If OpenSandbox runs in a different namespace, create the Secret there too. When you rotate the key, update every copy of the Secret and restart both the OpenSandbox server and sandbox-service; sandbox operations fail with HTTP 401 until both use the same key.
+
+The key protects the OpenSandbox management API only. OpenSandbox does not check it on `/sandboxes/<id>/proxy/<port>` requests, so anyone who can reach the server and knows a sandbox ID can still reach that sandbox's ports. Keep the server cluster-internal and use a NetworkPolicy to limit access to sandbox-service and, if enabled, browser-service.
+
 ## OAuth client auto-registration
 
 Both services log in via the platform OAuth flow with fixed `client_id`s (`sandbox-service` / `browser-service`) — they are PKCE public clients with no `client_secret`. These clients must exist in the control plane's `oauth_clients` table, or `GET /api/oauth/authorize` returns `400 invalid_client` at login.

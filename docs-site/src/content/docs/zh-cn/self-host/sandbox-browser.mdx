@@ -62,6 +62,23 @@ kubectl -n nap create secret generic nap-opensandbox-api-key \
 
 分别将 namespace 和 Secret 名称中的 `nap` 替换为实际的 `NAMESPACE` 和 `APP_PREFIX`。安装器将该 Secret 引用为 `OPEN_SANDBOX_API_KEY`，由 OpenSandbox SDK 自动读取，不会创建或覆盖 Secret。如果没有配置 Secret 或对应的 key，现有未启用鉴权的部署不受影响。建议在共享或生产环境中为 OpenSandbox 启用 API Key 鉴权。安装后创建或轮换 Secret 时，需重启 sandbox-service Deployment 以加载新值（`kubectl -n nap rollout restart deployment/nap-sandbox`）。
 
+OpenSandbox 一侧也可以从同一个 Secret 读取密钥，不必把 `server.api_key` 明文写进配置。在 OpenSandbox 的 Helm values 里，把 `OPENSANDBOX_INSECURE_SERVER` 那一项换成：
+
+```yaml
+opensandbox-server:
+  server:
+    env:
+      - name: OPENSANDBOX_SERVER_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: nap-opensandbox-api-key
+            key: api-key
+```
+
+`OPENSANDBOX_SERVER_API_KEY` 的优先级高于 `configToml` 里的 `server.api_key`。如果 OpenSandbox 装在别的 namespace，那边也要创建这个 Secret。轮换密钥时，先更新所有 Secret，再重启 OpenSandbox server 和 sandbox-service；两边密钥一致之前，sandbox 操作会返回 HTTP 401。
+
+密钥只保护 OpenSandbox 的管理 API。OpenSandbox 不校验 `/sandboxes/<id>/proxy/<port>` 请求，只要能连到 server 并知道 sandbox ID，就能访问这个 sandbox 的端口。请只在集群内暴露 server，并用 NetworkPolicy 限制来源，只放行 sandbox-service 和 browser-service（如已启用）。
+
 ## OAuth client 自动注册
 
 两个服务都通过平台 OAuth 流程登录，使用固定的 `client_id`（`sandbox-service` / `browser-service`）—— 它们是 PKCE public client，没有 `client_secret`。这些 client 必须存在于控制面的 `oauth_clients` 表中，否则登录时 `GET /api/oauth/authorize` 会返回 `400 invalid_client`。
