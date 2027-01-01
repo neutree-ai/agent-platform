@@ -8,6 +8,7 @@
     "dev:web": "cd web && npm run dev",
     "build": "esbuild src/index.ts --bundle --format=esm --platform=node --target=node22 --outfile=dist/index.js --packages=external --sourcemap",
     "start": "node dist/index.js",
+    "test": "tsx --test test/*.test.ts",
     "lint": "biome check .",
     "lint:fix": "biome check --write ."
   },

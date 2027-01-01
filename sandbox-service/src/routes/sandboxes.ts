@@ -122,9 +122,17 @@ const errorResponses = {
 const tag = ['sandboxes']
 const security = [{ bearerAuth: [] }]
 
+/** The sandbox, or null if it does not exist or belongs to someone else. */
 async function withOwnership(c: any, sandboxId: string) {
   const user = c.get('user') as AuthUser
-  const info = await sandbox.getSandbox(sandboxId)
+  let info: Awaited<ReturnType<typeof sandbox.getSandbox>>
+  try {
+    info = await sandbox.getSandbox(sandboxId)
+  } catch (e) {
+    // Callers drop their own record of a sandbox on 404, and keep it on 5xx.
+    if (sandbox.isNotFoundError(e)) return null
+    throw e
+  }
   if (user.sub !== '_service' && info.metadata?.[OWNER_KEY] !== user.sub) {
     return null
   }
