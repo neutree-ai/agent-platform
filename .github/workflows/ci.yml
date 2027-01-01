@@ -39,7 +39,7 @@ jobs:
           - { ws: web, test: npm test, install: npm ci --legacy-peer-deps }
           - { ws: channel-gateway }
           - { ws: scheduler }
-          - { ws: sandbox-service }
+          - { ws: sandbox-service, test: npm test }
           - { ws: browser-service }
           - { ws: skills-content-service, test: npm test }
           - { ws: agents/claude-code }
